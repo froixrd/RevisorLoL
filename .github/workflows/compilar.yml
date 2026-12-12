@@ -1,0 +1,99 @@
+# Compila el programa en un Windows de GitHub y guarda dist/RevisorLoL.zip,
+# así no hace falta tener nada instalado para programar en tu PC.
+# Se ejecuta al cambiar el código en main; también a mano desde la pestaña Actions.
+name: Compilar
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '**.cs'
+      - '**.csproj'
+      - 'app.ico'
+      - 'app.manifest'
+      - 'wwwroot/**'
+      - '.github/workflows/compilar.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: compilar
+  cancel-in-progress: false
+
+jobs:
+  compilar:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Compilar
+        run: dotnet build RevisorLoL.csproj -c Release -p:Platform=x64 -p:ContinuousIntegrationBuild=true -o salida
+
+      - name: Preparar la carpeta del programa
+        shell: pwsh
+        run: |
+          $dest = "$env:RUNNER_TEMP/RevisorLoL"
+          New-Item -ItemType Directory -Force $dest | Out-Null
+          Copy-Item salida/* $dest -Recurse -Force
+          Get-ChildItem $dest -Recurse -Include *.pdb,*.xml | Remove-Item -Force
+          Get-ChildItem $dest -Recurse | Select-Object FullName, Length | Format-Table -AutoSize
+
+      - name: Probar que arranca y que el grabador funciona
+        shell: pwsh
+        run: |
+          $exe = "$env:RUNNER_TEMP/RevisorLoL/RevisorLoL.exe"
+          $log = Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'RevisorLoL/errores.log'
+          Remove-Item $log -Force -ErrorAction SilentlyContinue
+
+          # 1) El grabador: graba 4 segundos de la pantalla (comprueba que la librería carga).
+          $video = "$env:RUNNER_TEMP/prueba.mp4"
+          $p = Start-Process $exe -ArgumentList "--probar-grabador", "`"$video`"" -PassThru -Wait
+          $size = if (Test-Path $video) { (Get-Item $video).Length } else { 0 }
+          Write-Output "Prueba del grabador: código $($p.ExitCode), vídeo de $size bytes"
+          if (Test-Path $log) { Get-Content $log }
+
+          # 2) La ventana: abrirla 12 segundos.
+          Remove-Item $log -Force -ErrorAction SilentlyContinue
+          $p = Start-Process $exe -PassThru
+          Start-Sleep -Seconds 12
+          $p.Refresh()
+          $alive = -not $p.HasExited
+          $title = if ($alive) { $p.MainWindowTitle } else { '' }
+          if ($alive) { Stop-Process -Id $p.Id -Force }
+          Write-Output "Ventana: abierta=$alive título='$title'"
+          if (Test-Path $log) { Get-Content $log }
+          if (-not $alive) { Write-Error "El programa se cerró solo al arrancar"; exit 1 }
+
+      - name: Comprimir
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Remove-Item dist/RevisorLoL.zip -Force -ErrorAction SilentlyContinue
+          Compress-Archive -Path "$env:RUNNER_TEMP/RevisorLoL" -DestinationPath dist/RevisorLoL.zip -CompressionLevel Optimal
+          Get-Item dist/RevisorLoL.zip | Select-Object Name, Length
+
+      - name: Subir como descarga del run
+        uses: actions/upload-artifact@v4
+        with:
+          name: RevisorLoL
+          path: dist/RevisorLoL.zip
+
+      - name: Guardar en dist/
+        shell: pwsh
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add dist/RevisorLoL.zip
+          git diff --cached --quiet
+          if ($LASTEXITCODE -ne 0) {
+            git commit -m "Actualizar dist/RevisorLoL.zip [skip ci]"
+            git pull --rebase
+            git push
+          }
+          exit 0

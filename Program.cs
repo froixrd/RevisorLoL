@@ -1,0 +1,72 @@
+using System;
+using System.Linq;
+using System.Net;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+namespace RevisorLoL
+{
+    internal static class Program
+    {
+        [STAThread]
+        private static void Main(string[] args)
+        {
+            int test = Array.FindIndex(args, a => a == "--probar-grabador");
+            if (test >= 0)
+            {
+                // Prueba automática al compilar: graba unos segundos de la pantalla y sale.
+                string path = test + 1 < args.Length ? args[test + 1] : System.IO.Path.Combine(System.IO.Path.GetTempPath(), "revisor-prueba.mp4");
+                Environment.ExitCode = RecorderSelfTest(path);
+                return;
+            }
+
+            using (var mutex = new Mutex(true, @"Local\RevisorLoL_UnaSolaInstancia", out bool first))
+            {
+                if (!first)
+                {
+                    // Ya está abierto: le pedimos que se muestre y salimos.
+                    NativeMethods.PostMessage((IntPtr)NativeMethods.HWND_BROADCAST, NativeMethods.WM_MOSTRAR, IntPtr.Zero, IntPtr.Zero);
+                    return;
+                }
+
+                ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+
+                Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+                Application.ThreadException += (s, e) => Log.Error("Error no controlado (UI)", e.Exception);
+                AppDomain.CurrentDomain.UnhandledException += (s, e) => Log.Error("Error no controlado", e.ExceptionObject as Exception);
+                TaskScheduler.UnobservedTaskException += (s, e) => { Log.Error("Tarea sin observar", e.Exception); e.SetObserved(); };
+
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+
+                bool minimizado = args.Any(a => string.Equals(a, "--minimizado", StringComparison.OrdinalIgnoreCase));
+                Application.Run(new MainForm(minimizado));
+            }
+        }
+
+        private static int RecorderSelfTest(string path)
+        {
+            try
+            {
+                var settings = new AppSettings { Fps = 30, CalidadMbps = 4 };
+                var rec = new GameRecorder();
+                if (!rec.TryStart(path, settings, null))
+                {
+                    Log.Error("Prueba del grabador: " + rec.Error);
+                    return 2;
+                }
+                Thread.Sleep(4000);
+                string result = rec.StopAsync().GetAwaiter().GetResult();
+                bool ok = result != null && System.IO.File.Exists(path) && new System.IO.FileInfo(path).Length > 0;
+                if (!ok) Log.Error("Prueba del grabador: no se creó el vídeo. " + rec.Error);
+                return ok ? 0 : 3;
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Prueba del grabador", ex);
+                return 4;
+            }
+        }
+    }
+}

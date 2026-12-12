@@ -1,0 +1,433 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using Microsoft.VisualBasic.FileIO;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+namespace RevisorLoL
+{
+    // Ventana principal: un navegador interno (WebView2) con la interfaz en HTML (carpeta wwwroot)
+    // y un icono en la bandeja para que siga grabando aunque cierres la ventana.
+    internal sealed class MainForm : Form
+    {
+        private static readonly JsonSerializerOptions JsonOut = new JsonSerializerOptions();
+        private static readonly string[] ArchivosLegibles =
+            { "datos.json", "resumen.json", "notas.json", "cliente-fin.json", "cliente-partida.json", "cliente-linea.json" };
+
+        private readonly AppSettings _settings = AppSettings.Load();
+        private readonly WebView2 _web = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(13, 17, 23) };
+        private readonly NotifyIcon _tray = new NotifyIcon();
+        private readonly ToolStripMenuItem _autoItem = new ToolStripMenuItem("Grabación automática");
+        private readonly GameWatcher _watcher;
+        private readonly bool _startHidden;
+        private bool _exiting, _trayTipShown, _webReady;
+
+        public MainForm(bool startHidden)
+        {
+            _startHidden = startHidden;
+            Text = "Revisor de partidas";
+            BackColor = Color.FromArgb(13, 17, 23);
+            MinimumSize = new Size(900, 600);
+            StartPosition = FormStartPosition.CenterScreen;
+            Size = new Size(1400, 900);
+            Icon = LoadIcon();
+            Controls.Add(_web);
+            RestoreWindowBounds();
+
+            var menu = new ContextMenuStrip();
+            menu.Items.Add("Abrir Revisor", null, (s, e) => ShowFromTray());
+            _autoItem.Checked = _settings.GrabacionAutomatica;
+            _autoItem.Click += (s, e) =>
+            {
+                _settings.GrabacionAutomatica = !_settings.GrabacionAutomatica;
+                _autoItem.Checked = _settings.GrabacionAutomatica;
+                _settings.Save();
+                PostAjustes();
+            };
+            menu.Items.Add(_autoItem);
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("Salir", null, (s, e) => ExitApp());
+            _tray.Icon = Icon;
+            _tray.Text = "Revisor de partidas · esperando partida";
+            _tray.ContextMenuStrip = menu;
+            _tray.Visible = true;
+            _tray.DoubleClick += (s, e) => ShowFromTray();
+
+            _watcher = new GameWatcher(_settings);
+            _watcher.StatusChanged += st => OnUi(() => OnStatus(st));
+            _watcher.GameSaved += carpeta => OnUi(() => Post(new { tipo = "guardada", carpeta }));
+            _watcher.Start();
+        }
+
+        private static Icon LoadIcon()
+        {
+            try
+            {
+                using (var s = typeof(MainForm).Assembly.GetManifestResourceStream("RevisorLoL.app.ico"))
+                    if (s != null) return new Icon(s);
+            }
+            catch { }
+            return SystemIcons.Application;
+        }
+
+        protected override void SetVisibleCore(bool value)
+        {
+            // Arrancado con Windows: solo el icono de la bandeja.
+            if (_startHidden && !IsHandleCreated)
+            {
+                CreateHandle();
+                value = false;
+            }
+            base.SetVisibleCore(value);
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            NativeMethods.UseDarkTitleBar(Handle);
+            InitWebViewAsync();
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == NativeMethods.WM_MOSTRAR) ShowFromTray();
+            base.WndProc(ref m);
+        }
+
+        private void OnUi(Action a)
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            try { BeginInvoke(a); } catch (ObjectDisposedException) { } catch (InvalidOperationException) { }
+        }
+
+        private void ShowFromTray()
+        {
+            Show();
+            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+            Activate();
+            NativeMethods.SetForegroundWindow(Handle);
+        }
+
+        private void OnStatus(WatcherStatus st)
+        {
+            string text;
+            switch (st.Estado)
+            {
+                case "grabando": text = $"Grabando: {st.Campeon} {Clock(st.Tiempo)}"; break;
+                case "guardando": text = "Guardando la partida…"; break;
+                case "apagado": text = "Grabación automática apagada"; break;
+                default: text = "Esperando partida"; break;
+            }
+            _tray.Text = Truncate("Revisor · " + text, 63);
+            Post(new { tipo = "estado", datos = st });
+        }
+
+        private static string Clock(double s) => $"{(int)s / 60:00}:{(int)s % 60:00}";
+        private static string Truncate(string s, int max) => s.Length <= max ? s : s.Substring(0, max);
+
+        // ---------- WebView2 ----------
+
+        private async void InitWebViewAsync()
+        {
+            try
+            {
+                string data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RevisorLoL", "WebView2");
+                var env = await CoreWebView2Environment.CreateAsync(null, data);
+                await _web.EnsureCoreWebView2Async(env);
+            }
+            catch (WebView2RuntimeNotFoundException)
+            {
+                var r = MessageBox.Show(this,
+                    "Falta el componente WebView2 de Microsoft, que el programa usa para mostrar su ventana.\n\n¿Abrir la página de descarga?",
+                    "Revisor de partidas", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                if (r == DialogResult.Yes) OpenUrl("https://go.microsoft.com/fwlink/p/?LinkId=2124703");
+                return;
+            }
+            catch (Exception ex)
+            {
+                Log.Error("No se pudo iniciar WebView2", ex);
+                MessageBox.Show(this, "No se pudo abrir la ventana del programa:\n" + ex.Message, "Revisor de partidas",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+
+            var core = _web.CoreWebView2;
+            core.Settings.IsStatusBarEnabled = false;
+            core.Settings.IsZoomControlEnabled = false;
+            core.Settings.AreDevToolsEnabled = Debugger.IsAttached;
+            core.Settings.AreDefaultContextMenusEnabled = Debugger.IsAttached;
+            core.SetVirtualHostNameToFolderMapping("app.revisor",
+                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "wwwroot"), CoreWebView2HostResourceAccessKind.Allow);
+            MapVideos();
+            core.WebMessageReceived += OnWebMessage;
+            core.NewWindowRequested += (s, e) => { e.Handled = true; OpenUrl(e.Uri); };
+            core.NavigationStarting += (s, e) =>
+            {
+                if (!e.Uri.StartsWith("https://app.revisor/", StringComparison.OrdinalIgnoreCase))
+                {
+                    e.Cancel = true;
+                    OpenUrl(e.Uri);
+                }
+            };
+            core.NavigationCompleted += (s, e) =>
+            {
+                _webReady = true;
+                OnStatus(_watcher.Status);
+            };
+            core.Navigate("https://app.revisor/index.html");
+        }
+
+        private void MapVideos()
+        {
+            var core = _web.CoreWebView2;
+            if (core == null) return;
+            try
+            {
+                Directory.CreateDirectory(_settings.Grabaciones);
+                core.ClearVirtualHostNameToFolderMapping("videos.revisor");
+            }
+            catch { }
+            try
+            {
+                core.SetVirtualHostNameToFolderMapping("videos.revisor", _settings.Grabaciones, CoreWebView2HostResourceAccessKind.Allow);
+            }
+            catch (Exception ex) { Log.Error("No se pudo abrir la carpeta de grabaciones", ex); }
+        }
+
+        private void Post(object message)
+        {
+            if (!_webReady || _web.CoreWebView2 == null) return;
+            try { _web.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(message, JsonOut)); }
+            catch (Exception ex) { Log.Error("No se pudo enviar un mensaje a la interfaz", ex); }
+        }
+
+        private void PostAjustes() => Post(new { tipo = "ajustes", datos = AjustesDto() });
+
+        private object AjustesDto() => new
+        {
+            carpeta = _settings.Grabaciones,
+            automatica = _settings.GrabacionAutomatica,
+            fps = _settings.Fps,
+            calidad = _settings.CalidadMbps,
+            limitar1080 = _settings.LimitarA1080p,
+            sonido = _settings.GrabarSonido,
+            soloJuego = _settings.SoloSonidoDelJuego,
+            microfono = _settings.GrabarMicrofono,
+            queGrabar = _settings.QueGrabar,
+            minimizarAlCerrar = _settings.MinimizarAlCerrar,
+            iniciarConWindows = AppSettings.IniciarConWindows
+        };
+
+        private async void OnWebMessage(object sender, CoreWebView2WebMessageReceivedEventArgs e)
+        {
+            int id = 0;
+            try
+            {
+                using (var doc = JsonDocument.Parse(e.WebMessageAsJson))
+                {
+                    var m = doc.RootElement;
+                    id = J.Int(m, "id");
+                    object result = await HandleAsync(J.Str(m, "tipo") ?? "", m);
+                    Post(new { id, ok = true, datos = result });
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Error atendiendo a la interfaz", ex);
+                Post(new { id, ok = false, error = ex.Message });
+            }
+        }
+
+        private async Task<object> HandleAsync(string tipo, JsonElement m)
+        {
+            switch (tipo)
+            {
+                case "estado":
+                    return _watcher.Status;
+
+                case "ajustes":
+                    return AjustesDto();
+
+                case "lista":
+                    return await Task.Run(() => ListGames());
+
+                case "leer":
+                {
+                    string dir = GameDir(J.Str(m, "carpeta"));
+                    string file = J.Str(m, "archivo");
+                    if (!ArchivosLegibles.Contains(file)) throw new InvalidOperationException("Archivo no permitido");
+                    string path = Path.Combine(dir, file);
+                    return File.Exists(path) ? await Task.Run(() => File.ReadAllText(path)) : null;
+                }
+
+                case "guardarNotas":
+                {
+                    string dir = GameDir(J.Str(m, "carpeta"));
+                    var notas = J.Get(m, "notas");
+                    string json = notas != null ? notas.Value.GetRawText() : "[]";
+                    await Task.Run(() => File.WriteAllText(Path.Combine(dir, "notas.json"), json));
+                    return true;
+                }
+
+                case "guardarAjustes":
+                {
+                    var a = J.Get(m, "ajustes") ?? default;
+                    string oldFolder = _settings.Grabaciones;
+                    string carpeta = J.Str(a, "carpeta");
+                    if (!string.IsNullOrWhiteSpace(carpeta)) _settings.CarpetaGrabaciones = carpeta;
+                    _settings.GrabacionAutomatica = J.Bool(a, "automatica");
+                    _settings.Fps = J.Int(a, "fps");
+                    _settings.CalidadMbps = J.Int(a, "calidad");
+                    _settings.LimitarA1080p = J.Bool(a, "limitar1080");
+                    _settings.GrabarSonido = J.Bool(a, "sonido");
+                    _settings.SoloSonidoDelJuego = J.Bool(a, "soloJuego");
+                    _settings.GrabarMicrofono = J.Bool(a, "microfono");
+                    _settings.QueGrabar = J.Str(a, "queGrabar");
+                    _settings.MinimizarAlCerrar = J.Bool(a, "minimizarAlCerrar");
+                    _settings.Normalize();
+                    _settings.Save();
+                    bool startup = J.Bool(a, "iniciarConWindows");
+                    if (startup != AppSettings.IniciarConWindows) AppSettings.IniciarConWindows = startup;
+                    _autoItem.Checked = _settings.GrabacionAutomatica;
+                    if (!string.Equals(oldFolder, _settings.Grabaciones, StringComparison.OrdinalIgnoreCase)) MapVideos();
+                    return AjustesDto();
+                }
+
+                case "elegirCarpeta":
+                    using (var dlg = new FolderBrowserDialog { Description = "Carpeta donde guardar las partidas", SelectedPath = _settings.Grabaciones })
+                        return dlg.ShowDialog(this) == DialogResult.OK ? dlg.SelectedPath : null;
+
+                case "abrirCarpeta":
+                {
+                    string c = J.Str(m, "carpeta");
+                    string dir = string.IsNullOrEmpty(c) ? _settings.Grabaciones : GameDir(c);
+                    Directory.CreateDirectory(dir);
+                    Process.Start("explorer.exe", "\"" + dir + "\"");
+                    return true;
+                }
+
+                case "borrar":
+                {
+                    string dir = GameDir(J.Str(m, "carpeta"));
+                    await Task.Run(() => FileSystem.DeleteDirectory(dir, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin));
+                    return true;
+                }
+
+                case "parar":
+                    _watcher.StopCurrent();
+                    return true;
+
+                case "abrirEnlace":
+                    OpenUrl(J.Str(m, "url"));
+                    return true;
+
+                case "verLog":
+                    if (File.Exists(Log.FilePath)) Process.Start("notepad.exe", "\"" + Log.FilePath + "\"");
+                    return true;
+
+                default:
+                    throw new InvalidOperationException("Petición desconocida: " + tipo);
+            }
+        }
+
+        // Solo carpetas que estén directamente dentro de la carpeta de grabaciones.
+        private string GameDir(string carpeta)
+        {
+            if (string.IsNullOrEmpty(carpeta) || carpeta != Path.GetFileName(carpeta) || carpeta.Contains(".."))
+                throw new InvalidOperationException("Carpeta no válida");
+            string dir = Path.Combine(_settings.Grabaciones, carpeta);
+            if (!Directory.Exists(dir)) throw new DirectoryNotFoundException("La partida ya no existe");
+            return dir;
+        }
+
+        private object ListGames()
+        {
+            var games = new List<JsonElement>();
+            long bytes = 0;
+            string root = _settings.Grabaciones;
+            if (Directory.Exists(root))
+            {
+                foreach (var dir in new DirectoryInfo(root).EnumerateDirectories())
+                {
+                    try
+                    {
+                        foreach (var f in dir.EnumerateFiles()) bytes += f.Length;
+                        var summary = Path.Combine(dir.FullName, "resumen.json");
+                        if (!File.Exists(summary)) continue;
+                        using (var doc = JsonDocument.Parse(File.ReadAllText(summary)))
+                            games.Add(doc.RootElement.Clone());
+                    }
+                    catch (Exception ex) { Log.Error("No se pudo leer " + dir.FullName, ex); }
+                }
+            }
+            games.Sort((a, b) => string.CompareOrdinal(J.Str(b, "fecha"), J.Str(a, "fecha")));
+            return new { carpeta = root, gb = Math.Round(bytes / 1073741824.0, 2), partidas = games };
+        }
+
+        private static void OpenUrl(string url)
+        {
+            if (string.IsNullOrEmpty(url) || !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) return;
+            try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
+            catch (Exception ex) { Log.Error("No se pudo abrir " + url, ex); }
+        }
+
+        // ---------- Ventana y bandeja ----------
+
+        private void RestoreWindowBounds()
+        {
+            var v = _settings.Ventana;
+            if (v == null || v.Length != 4 || v[2] < 900 || v[3] < 600) return;
+            var r = new Rectangle(v[0], v[1], v[2], v[3]);
+            if (Screen.AllScreens.Any(s => s.WorkingArea.IntersectsWith(r)))
+            {
+                StartPosition = FormStartPosition.Manual;
+                Bounds = r;
+            }
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            if (WindowState == FormWindowState.Normal)
+                _settings.Ventana = new[] { Bounds.X, Bounds.Y, Bounds.Width, Bounds.Height };
+            _settings.Save();
+
+            if (!_exiting && e.CloseReason == CloseReason.UserClosing && _settings.MinimizarAlCerrar)
+            {
+                e.Cancel = true;
+                Hide();
+                if (!_trayTipShown)
+                {
+                    _trayTipShown = true;
+                    _tray.ShowBalloonTip(4000, "Revisor de partidas",
+                        "Sigo en la bandeja y grabaré tus partidas. Para cerrarlo del todo: clic derecho en el icono › Salir.",
+                        ToolTipIcon.Info);
+                }
+                return;
+            }
+            base.OnFormClosing(e);
+        }
+
+        private void ExitApp()
+        {
+            _exiting = true;
+            if (_watcher.Status.Estado == "grabando")
+                _tray.ShowBalloonTip(3000, "Revisor de partidas", "Guardando la partida antes de salir…", ToolTipIcon.Info);
+            Close();
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            _tray.Visible = false;
+            _watcher.Dispose();     // si estaba grabando, cierra el vídeo y guarda los datos
+            _tray.Dispose();
+            base.OnFormClosed(e);
+        }
+    }
+}
