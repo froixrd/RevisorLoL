@@ -134,7 +134,9 @@ namespace RevisorLoL
                 MouseOptions = new MouseOptions { IsMousePointerEnabled = true }
             };
 
-            _done = new TaskCompletionSource<string>();
+            // Las continuaciones NO deben ejecutarse dentro del aviso de la librería: si allí se libera
+            // el grabador, se bloquea esperando a que termine ese mismo aviso.
+            _done = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
             _rec = Recorder.CreateRecorder(options);
             _rec.OnStatusChanged += (o, e) =>
             {
