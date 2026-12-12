@@ -259,7 +259,7 @@ const conv = (() => {
           <span class="conv-msg">${esc(c.mensaje || c.estado)}${c.enCola ? `, ${c.enCola} más en cola` : ''}</span>
           <button class="btn ghost sm" data-cancel="${c.id}">${ico('x', 14)}Cancelar</button></span>`;
       }
-      if (c.estado === 'error') return `<span class="conv err" data-conv="${c.id}"><span class="conv-msg neg">${esc(c.mensaje)}</span></span>`;
+      if (c.estado === 'error') return `<span class="conv err" data-conv="${c.id}"><span class="conv-msg neg">${esc(c.mensaje)}</span><button class="btn ghost sm" data-log title="Abre el registro con los detalles técnicos">Ver detalles</button></span>`;
       return '';
     }
   };
@@ -556,6 +556,11 @@ app.views.ajustes = {
 };
 
 window.addEventListener('hashchange', () => app.route());
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('[data-log]')) return;
+  e.preventDefault(); e.stopPropagation();
+  host.call('verLog').catch(err => toast(err.message));
+});
 window.addEventListener('DOMContentLoaded', () => {
   recStatus.start();
   conv.start();

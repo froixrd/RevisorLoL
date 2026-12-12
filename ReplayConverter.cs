@@ -118,69 +118,36 @@ namespace RevisorLoL
             string folder = Path.Combine(_settings.Grabaciones, folderName);
             st.Carpeta = folderName;
 
-            // No molestar mientras juegas: se espera a que no haya cola, selección ni partida.
-            while (true)
-            {
-                string phase = await PhaseAsync(ct).ConfigureAwait(false);
-                if (phase == null || phase == "None" || phase == "Lobby" || phase == "EndOfGame" || phase == "PreEndOfGame" || phase == "WaitingForStats") break;
-                st.Estado = "en cola"; st.Mensaje = "Esperando a que termines de jugar";
-                Publish(st);
-                await Task.Delay(10000, ct).ConfigureAwait(false);
-            }
-            if (LiveClient.GameRunning()) throw new InvalidOperationException("Cierra la partida o el replay que tienes abierto y vuelve a intentarlo.");
-
+            string cfgPath;
             using (var lcu = LcuClient.Connect())
             {
-                if (lcu == null) throw new InvalidOperationException("Abre el cliente de LoL para convertir el replay.");
+                if (lcu == null) throw new InvalidOperationException("Abre el cliente de LoL (y entra en tu cuenta) para convertir el replay.");
 
-                // 1) Descargar el replay si hace falta.
-                st.Estado = "descargando"; st.Mensaje = "Descargando el replay"; Publish(st);
-                bool requested = false;
-                var until = DateTime.UtcNow.AddMinutes(4);
-                while (true)
-                {
-                    ct.ThrowIfCancellationRequested();
-                    string meta = await lcu.GetAsync($"/lol-replays/v1/metadata/{gameId}", ct).ConfigureAwait(false);
-                    string state = null; double progress = 0;
-                    if (meta != null) using (var d = JsonDocument.Parse(meta)) { state = J.Str(d.RootElement, "state"); progress = J.Num(d.RootElement, "downloadProgress"); }
-                    if (state == "watch") break;
-                    if (state == "incompatible" || state == "missingOrExpired" || state == "lost" || state == "unsupported" || state == "error")
-                        throw new InvalidOperationException("Este replay ya no se puede ver en LoL (es de otro parche o ha caducado). Los datos de la partida sí quedan guardados.");
-                    if (!requested && (state == "download" || state == "retryDownload" || state == "found"))
-                    {
-                        await PostAsync(lcu, $"/lol-replays/v1/rofls/{gameId}/download/graceful", Context, ct).ConfigureAwait(false);
-                        requested = true;
-                    }
-                    st.Progreso = progress / 100.0 * 0.05;
-                    Publish(st);
-                    if (DateTime.UtcNow > until) throw new TimeoutException("El replay no terminó de descargarse.");
-                    await Task.Delay(1000, ct).ConfigureAwait(false);
-                }
+                // 0) Que el cliente esté libre: sin partida, cola, replay abierto ni actualización.
+                string clientVersion = await WaitUntilIdleAsync(lcu, st, ct).ConfigureAwait(false);
+                var info = GameInfo.Read(folder);
+                Log.Info($"Replay {gameId}: versión de la partida {info.Version}, cliente {clientVersion}, tipo {info.Type}, cola {info.Queue}");
+                if (Patch(info.Version) != null && Patch(clientVersion) != null && Patch(info.Version) != Patch(clientVersion))
+                    throw new InvalidOperationException($"Esta partida es del parche {Patch(info.Version)} y tu LoL ya está en el {Patch(clientVersion)}: Riot solo deja ver los replays del parche actual. Sus datos sí están guardados.");
+
+                // 1) Descargar el replay (si no lo tienes ya).
+                st.Estado = "descargando"; st.Mensaje = "Preparando la descarga del replay"; st.Progreso = 0; Publish(st);
+                await DownloadAsync(lcu, gameId, info, st, ct).ConfigureAwait(false);
 
                 // 2) Copia del .rofl junto a la partida.
                 await CopyRoflAsync(lcu, gameId, folder, ct).ConfigureAwait(false);
 
                 // 3) La Replay API tiene que estar activada en game.cfg antes de abrir el juego.
-                ReplayApi.EnsureEnabled();
+                cfgPath = await ReplayApi.EnsureEnabledAsync(lcu, ct).ConfigureAwait(false);
 
                 // 4) Abrir el replay.
                 st.Estado = "abriendo"; st.Mensaje = "Abriendo el replay en LoL"; st.Progreso = 0.05; Publish(st);
-                await PostAsync(lcu, $"/lol-replays/v1/rofls/{gameId}/watch", Context, ct).ConfigureAwait(false);
+                await WatchAsync(lcu, gameId, ct).ConfigureAwait(false);
             }
 
             using (var api = new ReplayApi())
             {
-                JsonElement pb = default;
-                var openUntil = DateTime.UtcNow.AddMinutes(4);
-                while (true)
-                {
-                    ct.ThrowIfCancellationRequested();
-                    var p = await api.GetAsync("replay/playback", ct).ConfigureAwait(false);
-                    if (p != null && J.Num(p.Value, "length") > 0) { pb = p.Value; break; }
-                    if (DateTime.UtcNow > openUntil)
-                        throw new TimeoutException("El replay no se abrió. ¿Tienes activada la Replay API? Cierra LoL del todo y vuelve a intentarlo.");
-                    await Task.Delay(1000, ct).ConfigureAwait(false);
-                }
+                JsonElement pb = await WaitForReplayApiAsync(api, cfgPath, st, ct).ConfigureAwait(false);
                 double length = J.Num(pb, "length");
                 double speed = _settings.VelocidadConversion == 2 ? 2.0 : 1.0;
 
@@ -248,6 +215,264 @@ namespace RevisorLoL
             }
         }
 
+        private static readonly string[] IdlePhases = { "None", "Lobby", "EndOfGame", "PreEndOfGame", "WaitingForStats", "TerminatedInError", "FailedToLaunch" };
+
+        private static string Patch(string version)
+        {
+            if (string.IsNullOrEmpty(version)) return null;
+            var parts = version.Split('.');
+            return parts.Length >= 2 ? parts[0] + "." + parts[1] : null;
+        }
+
+        // Espera a que no estés jugando ni en cola. Devuelve la versión del juego instalada.
+        private async Task<string> WaitUntilIdleAsync(LcuClient lcu, ConversionStatus st, CancellationToken ct)
+        {
+            bool announced = false;
+            while (true)
+            {
+                ct.ThrowIfCancellationRequested();
+                var cfg = await lcu.SendAsync("GET", "/lol-replays/v1/configuration", null, ct).ConfigureAwait(false);
+                if (cfg.Status == 0) throw new InvalidOperationException("El cliente de LoL no contesta. Ábrelo (o reinícialo) y vuelve a intentarlo.");
+                bool playing = false, patching = false, replay = false;
+                string version = null;
+                if (cfg.Ok)
+                {
+                    using (var d = JsonDocument.Parse(cfg.Body))
+                    {
+                        var r = d.RootElement;
+                        version = J.Str(r, "gameVersion");
+                        playing = J.Bool(r, "isPlayingGame"); patching = J.Bool(r, "isPatching"); replay = J.Bool(r, "isPlayingReplay");
+                        if (r.TryGetProperty("isLoggedIn", out var li) && li.ValueKind == JsonValueKind.False)
+                            throw new InvalidOperationException("Entra en tu cuenta en el cliente de LoL y vuelve a intentarlo.");
+                        if (r.TryGetProperty("isReplaysEnabled", out var re) && re.ValueKind == JsonValueKind.False)
+                            throw new InvalidOperationException("Los replays están desactivados ahora mismo en LoL (lo decide Riot). Prueba más tarde.");
+                    }
+                }
+                else Log.Info("Configuración de replays: " + cfg);
+                if (replay) throw new InvalidOperationException("Ya hay un replay abierto en LoL. Ciérralo y vuelve a convertir.");
+
+                string phase = (await lcu.GetAsync("/lol-gameflow/v1/gameflow-phase", ct).ConfigureAwait(false))?.Trim().Trim('"');
+                bool busy = playing || patching || (phase != null && Array.IndexOf(IdlePhases, phase) < 0) || LiveClient.GameRunning();
+                if (!busy) return version;
+                if (!announced) Log.Info($"Conversión en espera: fase {phase}, jugando {playing}, actualizando {patching}");
+                announced = true;
+                st.Estado = "en cola";
+                st.Mensaje = patching ? "Esperando a que LoL termine de actualizarse" : "Esperando a que termines de jugar";
+                Publish(st);
+                await Task.Delay(10000, ct).ConfigureAwait(false);
+            }
+        }
+
+        // Datos de la partida que el cliente necesita para preparar su replay.
+        private sealed class GameInfo
+        {
+            public string Version, Type = "MATCHED_GAME";
+            public int Queue;
+            public long EndMs;
+
+            public static GameInfo Read(string folder)
+            {
+                var g = new GameInfo();
+                string path = Path.Combine(folder, "cliente-partida.json");
+                if (!File.Exists(path)) return g;
+                using (var d = JsonDocument.Parse(File.ReadAllText(path)))
+                {
+                    var r = d.RootElement;
+                    g.Version = J.Str(r, "gameVersion");
+                    g.Type = J.Str(r, "gameType") ?? "MATCHED_GAME";
+                    g.Queue = J.Int(r, "queueId");
+                    long created = (long)J.Num(r, "gameCreation");
+                    long end = (long)J.Num(r, "gameEndTimestamp");
+                    g.EndMs = end > 0 ? end : created + (long)(J.Num(r, "gameDuration") * 1000);
+                }
+                return g;
+            }
+        }
+
+        // El cliente solo descarga un replay si antes tiene su "ficha" local (la crea al abrir tu historial).
+        private static async Task<bool> CreateMetadataAsync(LcuClient lcu, long gameId, GameInfo info, CancellationToken ct)
+        {
+            if (string.IsNullOrEmpty(info.Version)) { Log.Info("Sin versión de la partida: no se puede preparar el replay"); return false; }
+            string body = JsonSerializer.Serialize(new { gameVersion = info.Version, gameType = info.Type, queueId = info.Queue, gameEnd = info.EndMs });
+            string v = Uri.EscapeDataString(info.Version), t = Uri.EscapeDataString(info.Type);
+            var attempts = new[]
+            {
+                Tuple.Create($"/lol-replays/v2/metadata/{gameId}/create", body),
+                Tuple.Create($"/lol-replays/v1/metadata/{gameId}/create/gameVersion/{v}/gameType/{t}/queueId/{info.Queue}", "{}"),
+                Tuple.Create($"/lol-replays/v1/metadata/{gameId}/create/game-version/{v}/game-type/{t}/queue-id/{info.Queue}", "{}")
+            };
+            foreach (var a in attempts)
+            {
+                var r = await lcu.SendAsync("POST", a.Item1, a.Item2, ct).ConfigureAwait(false);
+                Log.Info($"Crear ficha del replay {a.Item1}: {r}");
+                if (r.Ok) return true;
+            }
+            return false;
+        }
+
+        private static async Task<bool> RequestDownloadAsync(LcuClient lcu, long gameId, CancellationToken ct)
+        {
+            foreach (string path in new[] { $"/lol-replays/v1/rofls/{gameId}/download", $"/lol-replays/v1/rofls/{gameId}/download/graceful" })
+            {
+                var r = await lcu.SendAsync("POST", path, Context, ct).ConfigureAwait(false);
+                Log.Info($"Pedir descarga {path}: {r}");
+                if (r.Ok) return true;
+            }
+            return false;
+        }
+
+        private async Task DownloadAsync(LcuClient lcu, long gameId, GameInfo info, ConversionStatus st, CancellationToken ct)
+        {
+            bool created = false;
+            int requests = 0;
+            DateTime lastRequest = DateTime.MinValue, lastChange = DateTime.UtcNow, start = DateTime.UtcNow;
+            string lastState = null;
+            int lastProgress = -1;
+            while (true)
+            {
+                ct.ThrowIfCancellationRequested();
+                var r = await lcu.SendAsync("GET", $"/lol-replays/v1/metadata/{gameId}", null, ct).ConfigureAwait(false);
+                if (r.Status == 0) throw new InvalidOperationException("Se perdió la conexión con el cliente de LoL durante la descarga.");
+                if (!r.Ok)
+                {
+                    // 404 = el cliente todavía no tiene la ficha de esta partida: se crea.
+                    if (!created)
+                    {
+                        Log.Info($"Replay {gameId} sin ficha en el cliente ({r}); creándola");
+                        created = true;
+                        if (!await CreateMetadataAsync(lcu, gameId, info, ct).ConfigureAwait(false))
+                            throw new InvalidOperationException("El cliente de LoL no quiso preparar el replay de esta partida. Abre la partida en el historial del cliente, pulsa descargar y vuelve a convertir.");
+                        await Task.Delay(1000, ct).ConfigureAwait(false);
+                        continue;
+                    }
+                    if (DateTime.UtcNow - start > TimeSpan.FromSeconds(30))
+                        throw new InvalidOperationException("El cliente de LoL no encuentra el replay de esta partida (" + r + ").");
+                    await Task.Delay(1000, ct).ConfigureAwait(false);
+                    continue;
+                }
+
+                string state; int progress;
+                using (var d = JsonDocument.Parse(r.Body)) { state = J.Str(d.RootElement, "state") ?? ""; progress = J.Int(d.RootElement, "downloadProgress"); }
+                if (state != lastState) { Log.Info($"Replay {gameId}: estado {state}"); lastState = state; lastChange = DateTime.UtcNow; }
+
+                switch (state)
+                {
+                    case "watch":
+                        return;
+                    case "download":
+                    case "retryDownload":
+                    case "error":
+                        if (DateTime.UtcNow - lastRequest > TimeSpan.FromSeconds(20))
+                        {
+                            if (requests >= 3)
+                                throw new InvalidOperationException("El cliente de LoL no consigue descargar este replay. Prueba a descargarlo desde el historial del cliente y vuelve a convertir.");
+                            requests++;
+                            lastRequest = DateTime.UtcNow;
+                            if (!await RequestDownloadAsync(lcu, gameId, ct).ConfigureAwait(false) && requests >= 3)
+                                throw new InvalidOperationException("El cliente de LoL rechazó la descarga del replay.");
+                        }
+                        st.Mensaje = "Pidiendo el replay a Riot";
+                        break;
+                    case "downloading":
+                        if (progress >= 0 && progress <= 100)
+                        {
+                            if (progress != lastProgress) { lastProgress = progress; lastChange = DateTime.UtcNow; }
+                            st.Mensaje = $"Descargando el replay ({progress} %)";
+                            st.Progreso = progress / 100.0 * 0.05;
+                        }
+                        else st.Mensaje = "Descargando el replay";
+                        break;
+                    case "checking":
+                    case "found":
+                        st.Mensaje = "Buscando el replay";
+                        // Si se queda aquí, se pide la descarga igualmente.
+                        if (DateTime.UtcNow - lastChange > TimeSpan.FromSeconds(15) && DateTime.UtcNow - lastRequest > TimeSpan.FromSeconds(30) && requests < 3)
+                        {
+                            requests++; lastRequest = DateTime.UtcNow;
+                            await RequestDownloadAsync(lcu, gameId, ct).ConfigureAwait(false);
+                        }
+                        break;
+                    case "incompatible":
+                    case "unsupported":
+                        throw new InvalidOperationException("Este replay es de otro parche y LoL ya no puede abrirlo. Sus datos sí están guardados.");
+                    case "missingOrExpired":
+                    case "lost":
+                        throw new InvalidOperationException("Riot ya no tiene el replay de esta partida (caducan con el tiempo). Sus datos sí están guardados.");
+                    default:
+                        st.Mensaje = "Preparando el replay";
+                        break;
+                }
+                Publish(st);
+                if (DateTime.UtcNow - lastChange > TimeSpan.FromMinutes(3))
+                    throw new TimeoutException($"La descarga del replay no avanza (estado \"{state}\"). Prueba a descargarlo desde el historial del cliente de LoL y vuelve a convertir.");
+                await Task.Delay(1000, ct).ConfigureAwait(false);
+            }
+        }
+
+        // Pide al cliente que abra el replay y comprueba que de verdad lo lanza.
+        private static async Task WatchAsync(LcuClient lcu, long gameId, CancellationToken ct)
+        {
+            var r = await lcu.SendAsync("POST", $"/lol-replays/v1/rofls/{gameId}/watch", Context, ct).ConfigureAwait(false);
+            Log.Info($"Abrir replay {gameId}: {r}");
+            if (!r.Ok) throw new InvalidOperationException($"El cliente de LoL no quiso abrir el replay ({(r.Status == 0 ? "no contesta" : "código " + r.Status)}).");
+            var until = DateTime.UtcNow.AddSeconds(45);
+            while (DateTime.UtcNow < until)
+            {
+                ct.ThrowIfCancellationRequested();
+                string watch = (await lcu.GetAsync("/lol-gameflow/v1/watch", ct).ConfigureAwait(false))?.Trim().Trim('"');
+                if (watch == "WatchFailedToLaunch") throw new InvalidOperationException("LoL no pudo abrir el replay. Prueba a abrirlo una vez desde el historial del cliente y vuelve a convertir.");
+                if (watch == "WatchStarted" || watch == "WatchInProgress" || LiveClient.GameRunning()) return;
+                await Task.Delay(1000, ct).ConfigureAwait(false);
+            }
+            Log.Info("El cliente no confirmó que abría el replay; se sigue esperando al juego");
+        }
+
+        // Espera a que el juego cargue el replay y su API conteste.
+        private async Task<JsonElement> WaitForReplayApiAsync(ReplayApi api, string cfgPath, ConversionStatus st, CancellationToken ct)
+        {
+            var until = DateTime.UtcNow.AddMinutes(4);
+            DateTime? notFoundSince = null;
+            int lastStatus = -1;
+            while (true)
+            {
+                ct.ThrowIfCancellationRequested();
+                var r = await api.SendGetAsync("replay/playback", ct).ConfigureAwait(false);
+                if (r.Status != lastStatus) { Log.Info("Replay API: " + r); lastStatus = r.Status; }
+                if (r.Ok)
+                {
+                    using (var d = JsonDocument.Parse(r.Body))
+                        if (J.Num(d.RootElement, "length") > 0) return d.RootElement.Clone();
+                    notFoundSince = null;
+                }
+                else if (r.Status == 404 || r.Status == 403)
+                {
+                    // El juego ya contesta (datos de la partida) pero no deja controlar el replay: API desactivada.
+                    var live = await api.SendGetAsync("liveclientdata/gamestats", ct).ConfigureAwait(false);
+                    if (live.Ok) { notFoundSince = notFoundSince ?? DateTime.UtcNow; }
+                    if (notFoundSince != null && DateTime.UtcNow - notFoundSince > TimeSpan.FromSeconds(40))
+                    {
+                        CloseGame();
+                        throw new InvalidOperationException("LoL abrió el replay pero no deja controlarlo porque la Replay API está desactivada. " +
+                            (cfgPath != null ? $"Ya la he activado en {cfgPath}: cierra el cliente de LoL del todo, vuelve a abrirlo y convierte otra vez."
+                                             : "No encontré la carpeta de LoL para activarla (Config\\game.cfg, EnableReplayApi=1 en [General])."));
+                    }
+                }
+                else if (!LiveClient.GameRunning() && DateTime.UtcNow > until.AddMinutes(-3))
+                {
+                    // Pasado un minuto sin juego abierto: LoL no llegó a lanzar el replay.
+                    throw new InvalidOperationException("LoL no llegó a abrir el replay. Prueba a abrirlo una vez desde el historial del cliente y vuelve a convertir.");
+                }
+                st.Mensaje = LiveClient.GameRunning() ? "Cargando el replay" : "Abriendo el replay en LoL";
+                Publish(st);
+                if (DateTime.UtcNow > until)
+                {
+                    CloseGame();
+                    throw new TimeoutException("El replay no terminó de cargar en 4 minutos. Vuelve a intentarlo.");
+                }
+                await Task.Delay(1000, ct).ConfigureAwait(false);
+            }
+        }
+
         // Graba solo la ventana del juego (puedes seguir usando el PC) y solo su sonido.
         // Si algo falla, prueba sin sonido y, al final, grabando la pantalla donde está el juego.
         private async Task<GameRecorder> StartRecorderAsync(string video, bool sound, CancellationToken ct)
@@ -298,22 +523,6 @@ namespace RevisorLoL
         }
 
         private static string Clock(double s) => $"{(int)s / 60:00}:{(int)s % 60:00}";
-
-        private async Task<string> PhaseAsync(CancellationToken ct)
-        {
-            using (var lcu = LcuClient.Connect())
-            {
-                if (lcu == null) return null;
-                string json = await lcu.GetAsync("/lol-gameflow/v1/gameflow-phase", ct).ConfigureAwait(false);
-                return json?.Trim().Trim('"');
-            }
-        }
-
-        private static async Task PostAsync(LcuClient lcu, string path, string body, CancellationToken ct)
-        {
-            bool ok = await lcu.PostAsync(path, body, ct).ConfigureAwait(false);
-            if (!ok) Log.Error("El cliente de LoL rechazó " + path);
-        }
 
         private static async Task CopyRoflAsync(LcuClient lcu, long gameId, string folder, CancellationToken ct)
         {
@@ -442,45 +651,69 @@ namespace RevisorLoL
             catch (HttpRequestException) { return false; }
         }
 
-        // Activa "EnableReplayApi=1" en Config\game.cfg de la instalación de LoL (guarda una copia la primera vez).
-        public static void EnsureEnabled()
+        // GET con código y texto (código 0 = el juego aún no contesta).
+        public async Task<LcuResponse> SendGetAsync(string path, CancellationToken ct)
         {
-            foreach (string cfg in ConfigFiles())
+            try
             {
+                using (var resp = await _http.GetAsync(path, ct).ConfigureAwait(false))
+                    return new LcuResponse((int)resp.StatusCode, await resp.Content.ReadAsStringAsync().ConfigureAwait(false));
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new LcuResponse(0, "tiempo agotado"); }
+            catch (HttpRequestException ex) { return new LcuResponse(0, ex.Message); }
+        }
+
+        // Activa "EnableReplayApi=1" en [General] de Config\game.cfg (guarda una copia la primera vez).
+        // Devuelve el archivo que se usará, o null si no se encontró la instalación de LoL.
+        public static async Task<string> EnsureEnabledAsync(LcuClient lcu, CancellationToken ct)
+        {
+            var dirs = new List<string>();
+            string fromClient = await lcu.InstallDirectoryAsync(ct).ConfigureAwait(false);
+            if (fromClient != null) dirs.Add(fromClient);
+            dirs.AddRange(LcuClient.InstallDirectoryHints());
+            string first = null;
+            foreach (string dir in dirs.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                string configDir = Path.Combine(dir, "Config");
+                if (!Directory.Exists(configDir)) continue;
+                string cfg = Path.Combine(configDir, "game.cfg");
                 try
                 {
-                    var lines = File.Exists(cfg) ? File.ReadAllLines(cfg).ToList() : new List<string>();
-                    if (lines.Any(l => l.Replace(" ", "").Equals("EnableReplayApi=1", StringComparison.OrdinalIgnoreCase))) continue;
-                    string backup = cfg + ".revisor-copia";
-                    if (File.Exists(cfg) && !File.Exists(backup)) File.Copy(cfg, backup);
-                    lines.RemoveAll(l => l.Replace(" ", "").StartsWith("EnableReplayApi=", StringComparison.OrdinalIgnoreCase));
-                    int general = lines.FindIndex(l => l.Trim().Equals("[General]", StringComparison.OrdinalIgnoreCase));
-                    if (general < 0) { lines.Insert(0, "[General]"); general = 0; }
-                    lines.Insert(general + 1, "EnableReplayApi=1");
-                    File.WriteAllLines(cfg, lines);
-                    Log.Info("Replay API activada en " + cfg);
+                    Enable(cfg);
+                    first = first ?? cfg;
                 }
                 catch (Exception ex) { Log.Error("No se pudo activar la Replay API en " + cfg, ex); }
             }
+            if (first == null) Log.Info("No se encontró la carpeta Config de LoL en: " + string.Join("; ", dirs));
+            return first;
         }
 
-        private static IEnumerable<string> ConfigFiles()
+        internal static void Enable(string cfg)
         {
-            var dirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (string name in new[] { "LeagueClientUx", "LeagueClient" })
-            {
-                foreach (var p in Process.GetProcessesByName(name))
-                {
-                    try { dirs.Add(Path.GetDirectoryName(p.MainModule.FileName)); } catch { }
-                    finally { p.Dispose(); }
-                }
-            }
-            dirs.Add(@"C:\Riot Games\League of Legends");
-            foreach (string d in dirs)
-            {
-                string cfg = Path.Combine(d, "Config", "game.cfg");
-                if (Directory.Exists(Path.Combine(d, "Config"))) yield return cfg;
-            }
+            var lines = File.Exists(cfg) ? File.ReadAllLines(cfg).ToList() : new List<string>();
+            int general = lines.FindIndex(l => l.Trim().Equals("[General]", StringComparison.OrdinalIgnoreCase));
+            int end = lines.Count;
+            if (general >= 0)
+                for (int i = general + 1; i < lines.Count; i++)
+                    if (lines[i].TrimStart().StartsWith("[")) { end = i; break; }
+            bool already = general >= 0 && lines.Skip(general + 1).Take(end - general - 1)
+                .Any(l => l.Replace(" ", "").Equals("EnableReplayApi=1", StringComparison.OrdinalIgnoreCase));
+            if (already) { Log.Info("Replay API ya activada en " + cfg); return; }
+
+            string backup = cfg + ".revisor-copia";
+            if (File.Exists(cfg) && !File.Exists(backup)) File.Copy(cfg, backup);
+            // Quita la opción de donde esté y la pone en [General].
+            for (int i = lines.Count - 1; i >= 0; i--)
+                if (lines[i].Replace(" ", "").StartsWith("EnableReplayApi=", StringComparison.OrdinalIgnoreCase)) lines.RemoveAt(i);
+            general = lines.FindIndex(l => l.Trim().Equals("[General]", StringComparison.OrdinalIgnoreCase));
+            if (general < 0) { lines.Insert(0, "[General]"); general = 0; }
+            lines.Insert(general + 1, "EnableReplayApi=1");
+
+            var attrs = File.Exists(cfg) ? File.GetAttributes(cfg) : FileAttributes.Normal;
+            if ((attrs & FileAttributes.ReadOnly) != 0) File.SetAttributes(cfg, attrs & ~FileAttributes.ReadOnly);
+            File.WriteAllLines(cfg, lines);
+            if ((attrs & FileAttributes.ReadOnly) != 0) File.SetAttributes(cfg, attrs);
+            Log.Info("Replay API activada en " + cfg);
         }
 
         public void Dispose() => _http.Dispose();

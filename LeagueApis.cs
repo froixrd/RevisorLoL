@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.IO;
 using System.Management;
 using System.Net.Http;
@@ -134,33 +136,111 @@ namespace RevisorLoL
             return null;
         }
 
-        public async Task<string> GetAsync(string path, CancellationToken ct)
+        // Petición al cliente con el código y el texto de la respuesta (código 0 = no contesta).
+        public async Task<LcuResponse> SendAsync(string method, string path, string json, CancellationToken ct)
         {
             try
             {
-                using (var resp = await _http.GetAsync(path.TrimStart('/'), ct).ConfigureAwait(false))
+                using (var req = new HttpRequestMessage(new HttpMethod(method), path.TrimStart('/')))
                 {
-                    if (!resp.IsSuccessStatusCode) return null;
-                    string json = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
-                    return string.IsNullOrWhiteSpace(json) ? null : json;
+                    if (json != null) req.Content = new StringContent(json, Encoding.UTF8, "application/json");
+                    using (var resp = await _http.SendAsync(req, ct).ConfigureAwait(false))
+                    {
+                        string body = resp.Content == null ? "" : await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                        return new LcuResponse((int)resp.StatusCode, body);
+                    }
                 }
             }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return null; }
-            catch (HttpRequestException) { return null; }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new LcuResponse(0, "sin respuesta (tiempo agotado)"); }
+            catch (HttpRequestException ex) { return new LcuResponse(0, ex.Message); }
+        }
+
+        public async Task<string> GetAsync(string path, CancellationToken ct)
+        {
+            var r = await SendAsync("GET", path, null, ct).ConfigureAwait(false);
+            return r.Ok && !string.IsNullOrWhiteSpace(r.Body) ? r.Body : null;
         }
 
         public async Task<bool> PostAsync(string path, string json, CancellationToken ct)
         {
+            var r = await SendAsync("POST", path, json ?? "{}", ct).ConfigureAwait(false);
+            return r.Ok;
+        }
+
+        // Carpeta de instalación de LoL (donde está Config\game.cfg).
+        public async Task<string> InstallDirectoryAsync(CancellationToken ct)
+        {
+            string json = await GetAsync("/lol-patch/v1/products/league_of_legends/install-location", ct).ConfigureAwait(false);
+            if (json != null)
+            {
+                try
+                {
+                    using (var d = JsonDocument.Parse(json))
+                    {
+                        string root = J.Str(d.RootElement, "gameInstallRoot");
+                        if (!string.IsNullOrEmpty(root) && Directory.Exists(root)) return Path.GetFullPath(root);
+                        string exe = J.Str(d.RootElement, "gameExecutablePath");
+                        if (!string.IsNullOrEmpty(exe))
+                        {
+                            // ...\League of Legends\Game\League of Legends.exe -> ...\League of Legends
+                            string dir = Path.GetDirectoryName(Path.GetFullPath(exe));
+                            if (string.Equals(Path.GetFileName(dir), "Game", StringComparison.OrdinalIgnoreCase)) dir = Path.GetDirectoryName(dir);
+                            if (Directory.Exists(dir)) return dir;
+                        }
+                    }
+                }
+                catch (Exception ex) { Log.Error("No se pudo leer la carpeta de LoL del cliente", ex); }
+            }
+            return null;
+        }
+
+        // Otras pistas de dónde está instalado LoL, por si el cliente no lo dice.
+        public static IEnumerable<string> InstallDirectoryHints()
+        {
+            var found = new List<string>();
             try
             {
-                using (var content = new StringContent(json ?? "{}", Encoding.UTF8, "application/json"))
-                using (var resp = await _http.PostAsync(path.TrimStart('/'), content, ct).ConfigureAwait(false))
-                    return resp.IsSuccessStatusCode;
+                using (var searcher = new ManagementObjectSearcher("SELECT CommandLine, ExecutablePath FROM Win32_Process WHERE Name = 'LeagueClientUx.exe' OR Name = 'LeagueClient.exe'"))
+                {
+                    foreach (ManagementBaseObject mo in searcher.Get())
+                    {
+                        string cl = mo["CommandLine"] as string, exe = mo["ExecutablePath"] as string;
+                        mo.Dispose();
+                        var m = cl == null ? null : Regex.Match(cl, @"--install-directory=""?([^""]+?)""?(\s--|""|$)");
+                        if (m != null && m.Success) found.Add(m.Groups[1].Value.Trim());
+                        if (!string.IsNullOrEmpty(exe)) found.Add(Path.GetDirectoryName(exe));
+                    }
+                }
             }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return false; }
-            catch (HttpRequestException) { return false; }
+            catch (Exception ex) { Log.Error("No se pudo buscar la carpeta de LoL en los procesos", ex); }
+            try
+            {
+                using (var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall"))
+                {
+                    if (key != null)
+                        foreach (string name in key.GetSubKeyNames())
+                        {
+                            if (!name.StartsWith("Riot Game league_of_legends", StringComparison.OrdinalIgnoreCase)) continue;
+                            using (var sub = key.OpenSubKey(name))
+                                if (sub?.GetValue("InstallLocation") is string loc && loc.Length > 0) found.Add(loc);
+                        }
+                }
+            }
+            catch (Exception ex) { Log.Error("No se pudo leer el registro de Windows", ex); }
+            found.Add(@"C:\Riot Games\League of Legends");
+            return found.Where(d => !string.IsNullOrWhiteSpace(d)).Select(d => d.Trim().TrimEnd('\\', '/'))
+                        .Distinct(StringComparer.OrdinalIgnoreCase);
         }
 
         public void Dispose() => _http.Dispose();
+    }
+
+    internal struct LcuResponse
+    {
+        public LcuResponse(int status, string body) { Status = status; Body = body ?? ""; }
+        public int Status { get; }
+        public string Body { get; }
+        public bool Ok => Status >= 200 && Status < 300;
+        public override string ToString() => Status == 0 ? "sin respuesta: " + Body : $"HTTP {Status} {(Body.Length > 300 ? Body.Substring(0, 300) : Body)}";
     }
 }
