@@ -220,7 +220,7 @@ const app = {
     view.innerHTML = '';
     app.current = app.views[name];
     try { await app.current.enter(view, arg); }
-    catch (e) { view.innerHTML = `<div class="empty"><h2>Algo ha fallado</h2><p>${esc(e.message)}</p></div>`; }
+    catch (e) { view.innerHTML = `<div class="empty"><span class="e-ico">${ico('circle-alert', 26)}</span><h2>Algo ha fallado</h2><p>${esc(e.message)}</p><div class="e-acts"><a class="btn" href="#/biblioteca">Volver a tus partidas</a></div></div>`; }
   }
 };
 
@@ -346,25 +346,31 @@ app.views.biblioteca = (() => {
     const list = (data.partidas || []).filter(p =>
       (filter === 'todas' || (filter === 'victorias' ? p.resultado === 'Victoria' : p.resultado === 'Derrota')) &&
       (!q || DD.champName(champOf(p)).toLowerCase().includes(q) || DD.champName(rivalOf(p)).toLowerCase().includes(q)));
-    $('#lib-count', root).textContent = `${(data.partidas || []).length} partidas, ${num(data.gb, 1)} GB en ${data.carpeta}`;
+    const n = (data.partidas || []).length;
+    $('#lib-count', root).textContent = n ? `${n} ${n === 1 ? 'partida' : 'partidas'}, ${num(data.gb, 1)} GB en ${data.carpeta}` : `Se guardarán en ${data.carpeta}`;
     const c = $('#lib-n', root); if (c) c.textContent = (data.partidas || []).length || '';
     $('#lib-cards', root).innerHTML = list.length ? list.map(card).join('') :
-      (data.partidas || []).length ? '<div class="empty">Ninguna partida coincide.</div>' :
-      `<div class="empty"><h2>Todavía no hay partidas</h2><p>Deja el programa abierto (o en la bandeja) y juega: cada partida se graba sola.<br>
-        También puedes traer tus últimas partidas desde <a href="#" data-gotab="historial">el historial de LoL</a> y convertir sus replays en vídeo.</p></div>`;
+      (data.partidas || []).length ? `<div class="empty plain"><p>Ninguna partida coincide con ${q ? `“${esc(q)}”` : 'el filtro'}.</p></div>` :
+      `<div class="empty">
+        <span class="e-ico">${ico('film', 26)}</span>
+        <h2>Todavía no hay partidas</h2>
+        <p>Deja el programa abierto, o en la bandeja, y juega: cada partida se graba sola y aparece aquí al terminar.</p>
+        <p>También puedes traer tus últimas partidas desde el historial de LoL y convertir sus replays en vídeo.</p>
+        <div class="e-acts"><button class="btn primary" data-gotab="historial">${ico('history', 16)}Ver el historial de LoL</button><a class="btn ghost" href="#/ajustes">${ico('settings-2', 16)}Ajustes de grabación</a></div>
+      </div>`;
     root.querySelectorAll('[data-filter]').forEach(b => b.classList.toggle('on', b.dataset.filter === filter));
   }
 
   function renderHist() {
     const box = $('#lib-hist', root);
-    if (histError) { box.innerHTML = `<div class="empty"><h2>No se pudo leer el historial</h2><p>${esc(histError)}</p></div>`; return; }
-    if (!hist) { box.innerHTML = '<p class="dim">Leyendo tus últimas partidas del cliente de LoL…</p>'; return; }
+    if (histError) { box.innerHTML = `<div class="empty"><span class="e-ico">${ico('circle-alert', 26)}</span><h2>No se pudo leer el historial</h2><p>${esc(histError)}</p><div class="e-acts"><button class="btn" data-retry>${ico('refresh-cw', 16)}Volver a intentarlo</button></div></div>`; return; }
+    if (!hist) { box.innerHTML = `<div class="empty plain"><span class="e-ico spin">${ico('loader-circle', 24)}</span><p>Leyendo tus últimas partidas del cliente de LoL…</p></div>`; return; }
     if (!hist.conectado) {
-      box.innerHTML = `<div class="empty"><h2>Abre el cliente de LoL</h2><p>El historial y los replays los da el cliente de League of Legends.<br>Ábrelo, inicia sesión y pulsa Actualizar.</p></div>`;
+      box.innerHTML = `<div class="empty"><span class="e-ico">${ico('history', 26)}</span><h2>Abre el cliente de LoL</h2><p>El historial y los replays los da el cliente de League of Legends. Ábrelo, entra en tu cuenta y vuelve a cargar.</p><div class="e-acts"><button class="btn primary" data-retry>${ico('refresh-cw', 16)}Volver a cargar</button></div></div>`;
       return;
     }
     const games = (hist.partidas || []).filter(g => !q || DD.champName(DD.champIdFromKey(g.campeonKey) || '').toLowerCase().includes(q));
-    box.innerHTML = games.length ? `<div class="hlist">${games.map(histRow).join('')}</div>` : '<div class="empty">No hay partidas.</div>';
+    box.innerHTML = games.length ? `<div class="hlist">${games.map(histRow).join('')}</div>` : `<div class="empty plain"><p>${q ? `Ninguna partida coincide con “${esc(q)}”.` : 'No hay partidas en tu historial.'}</p></div>`;
   }
 
   function render() {
@@ -419,6 +425,7 @@ app.views.biblioteca = (() => {
       root.onclick = async (e) => {
         const t = (sel) => e.target.closest(sel);
         const open = t('[data-open]'), del = t('[data-del]'), exp = t('[data-export]'), cv = t('[data-convert]'), an = t('[data-analyze]'), cancel = t('[data-cancel]'), go = t('[data-gotab]');
+        if (t('[data-retry]')) { loadHist(); return; }
         if (go) { e.preventDefault(); tab = go.dataset.gotab; store.set('libTab', tab); render(); if (!hist) loadHist(); return; }
         if (!(open || del || exp || cv || an || cancel)) return;
         e.preventDefault();
@@ -478,6 +485,7 @@ app.views.ajustes = {
   async enter(root) {
     const a = await host.call('ajustes');
     root.innerHTML = `
+      <div class="narrow">
       <div class="page-head" style="margin-bottom:28px"><h1>Ajustes</h1></div>
       <form class="settings" id="f">
         <section>
@@ -534,7 +542,8 @@ app.views.ajustes = {
           <div class="form-actions"><button class="btn primary" type="submit">Guardar cambios</button><button class="btn ghost" type="button" id="log">Ver registro de errores</button></div>
         </section>
       </form>
-      <p class="footnote" style="margin-top:40px">Los iconos y nombres de campeones y objetos vienen de Data Dragon, el servicio público de Riot Games. Revisor no está respaldado por Riot Games.</p>`;
+      <p class="footnote" style="margin-top:40px">Los iconos y nombres de campeones y objetos vienen de Data Dragon, el servicio público de Riot Games. Revisor no está respaldado por Riot Games.</p>
+      </div>`;
     $('#elegir', root).onclick = async () => {
       try { const p = await host.call('elegirCarpeta'); if (p) $('#carpeta', root).value = p; } catch (e) { toast(e.message); }
     };

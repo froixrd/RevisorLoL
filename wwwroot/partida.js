@@ -471,13 +471,14 @@ function curveSvg(m) {
 //  Vista "Ver partida": vídeo + eventos + mapa + notas
 // ======================================================================
 app.views.partida = (() => {
-  let m = null, root = null, video = null, timer = null, keyHandler = null, unsub = null;
+  let m = null, root = null, video = null, timer = null, keyHandler = null, unsub = null, vg = 0;
   let tab = 'eventos', evFilter = store.get('evFiltro', 'mias'), clipIn = null, clipEnd = null, drawing = null, curEvent = -1;
   const SPEEDS = [0.25, 0.5, 1, 2, 5];
 
-  const gNow = () => video && m.video ? Math.max(0, m.sync.v2g(video.currentTime)) : 0;
+  // Sin vídeo, la barra de tiempo mueve igualmente el mapa y los eventos.
+  const gNow = () => video && m.video ? Math.max(0, m.sync.v2g(video.currentTime)) : vg;
   function seekG(g, play) {
-    if (!video || !m.video) return;
+    if (!video || !m.video) { vg = Math.min(m.dur, Math.max(0, g)); update(); return; }
     const v = Math.max(0, m.sync.g2v(g));
     video.currentTime = isFinite(video.duration) ? Math.min(v, Math.max(0, video.duration - 0.1)) : v;
     hideOverlay();
@@ -586,7 +587,7 @@ app.views.partida = (() => {
       $('#badge', root).classList.toggle('hidden', !e);
     }
     renderMap(g);
-    if (clipEnd != null && g >= clipEnd) { video.pause(); clipEnd = null; }
+    if (clipEnd != null && g >= clipEnd) { if (video) video.pause(); clipEnd = null; }
     const nn = $('#note-new-t', root);
     if (nn) nn.textContent = clock(g);
   }
@@ -634,7 +635,7 @@ app.views.partida = (() => {
   return {
     async enter(r, carpeta) {
       root = r;
-      if (!carpeta) { root.innerHTML = '<div class="empty"><h2>Elige una partida</h2><p>Abre una desde <a href="#/biblioteca">Partidas</a>.</p></div>'; return; }
+      if (!carpeta) { root.innerHTML = `<div class="empty"><span class="e-ico">${ico('square-play', 26)}</span><h2>Elige una partida</h2><p>Abre una partida desde tu biblioteca para verla aquí.</p><div class="e-acts"><a class="btn primary" href="#/biblioteca">${ico('library-big', 16)}Ir a tus partidas</a></div></div>`; return; }
       root.innerHTML = '<p class="dim">Cargando la partida…</p>';
       m = await Game.load(carpeta);
       const speed = store.get('velocidad', 1);
@@ -665,20 +666,26 @@ app.views.partida = (() => {
               <div class="head" id="scrub-head"></div>
               <div class="hover-t hidden" id="scrub-hover"></div>
             </div>
-            <div class="ctrl">
+            ${m.video ? '' : `<div class="ctrl">
+              <div class="group"><span class="clock"><b class="num" id="clock">00:00</b> / <span class="num">${clock(m.dur)}</span></span>
+                <span class="goldnow" id="goldnow"></span></div>
+              <span class="hint">Mueve la barra para ver el mapa y los eventos de cada momento</span>
+              <div class="group">${m.d.idPartida ? `<button class="btn ghost icon" id="btn-rofl" title="Guardar el replay de LoL (.rofl)">${ico('file-down', 18)}<span class="sr">Guardar replay</span></button>` : ''}</div>
+            </div>`}
+            <div class="ctrl ${m.video ? '' : 'hidden'}">
               <div class="group">
                 <button class="btn ghost icon" id="btn-play" aria-label="Reproducir">${ico('play', 20)}</button>
-                <span class="clock"><b class="num" id="clock">00:00</b> / <span class="num">${clock(m.dur)}</span></span>
+                <span class="clock"><b class="num" ${m.video ? 'id="clock"' : ''}>00:00</b> / <span class="num">${clock(m.dur)}</span></span>
                 <button class="btn ghost icon" id="btn-mute" aria-label="Silenciar">${ico('volume-2', 19)}</button>
                 <input class="vol" id="vol" type="range" min="0" max="1" step="0.05" value="${store.get('volumen', 0.8)}" aria-label="Volumen">
-                <span class="goldnow" id="goldnow" title="${esc(m.gold.vsRival ? 'Tu oro menos el de ' + rivalName : 'Oro de tu equipo menos el del rival')}"></span>
+                <span class="goldnow" ${m.video ? 'id="goldnow"' : ''} title="${esc(m.gold.vsRival ? 'Tu oro menos el de ' + rivalName : 'Oro de tu equipo menos el del rival')}"></span>
               </div>
               <div class="seg" role="group" aria-label="Velocidad">${SPEEDS.map(s => `<button data-speed="${s}" class="${s === speed ? 'on' : ''}">${String(s).replace('.', ',')}×</button>`).join('')}</div>
               <div class="group">
                 <button class="btn ghost icon" id="btn-clip" style="width:auto;min-width:36px;padding:0 9px" title="Marca el inicio y luego el final de un clip">${ico('scissors', 18)}<span id="clip-t" class="sr">Clip</span></button>
                 <button class="btn ghost icon" id="btn-draw" title="Pausa y dibuja sobre el vídeo">${ico('pen-line', 18)}<span class="sr">Dibujar</span></button>
                 <button class="btn ghost icon" id="btn-save" title="Guardar vídeo (MP4)">${ico('download', 18)}<span class="sr">Guardar vídeo</span></button>
-                ${m.d.idPartida ? `<button class="btn ghost icon" id="btn-rofl" title="Guardar el replay de LoL (.rofl)">${ico('file-down', 18)}<span class="sr">Guardar replay</span></button>` : ''}
+                ${m.d.idPartida && m.video ? `<button class="btn ghost icon" id="btn-rofl" title="Guardar el replay de LoL (.rofl)">${ico('file-down', 18)}<span class="sr">Guardar replay</span></button>` : ''}
                 <button class="btn ghost icon" id="btn-full" title="Pantalla completa">${ico('maximize', 18)}<span class="sr">Pantalla completa</span></button>
               </div>
             </div>
@@ -757,7 +764,36 @@ app.views.partida = (() => {
         }
       };
 
-      if (!video) return;
+      // Barra de tiempo: clic o arrastrar.
+      const scrub = $('#scrub', root);
+      const toG = (ev) => { const b = scrub.getBoundingClientRect(); return Math.min(1, Math.max(0, (ev.clientX - b.left) / b.width)) * m.dur; };
+      let dragging = false;
+      scrub.onpointerdown = (ev) => { dragging = true; scrub.setPointerCapture(ev.pointerId); seekG(toG(ev)); };
+      const hover = $('#scrub-hover', root);
+      scrub.onpointermove = (ev) => {
+        if (dragging) seekG(toG(ev));
+        const b = scrub.getBoundingClientRect();
+        hover.style.left = Math.min(b.width - 24, Math.max(24, ev.clientX - b.left)) + 'px';
+        hover.textContent = clock(toG(ev)); hover.classList.remove('hidden');
+      };
+      scrub.onpointerleave = () => hover.classList.add('hidden');
+      scrub.onpointerup = () => { dragging = false; };
+      scrub.onkeydown = (ev) => {
+        if (ev.key === 'ArrowLeft') { seekG(gNow() - 5); ev.preventDefault(); }
+        if (ev.key === 'ArrowRight') { seekG(gNow() + 5); ev.preventDefault(); }
+      };
+
+      if (!video) {
+        vg = 0;
+        keyHandler = (ev) => {
+          if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement && document.activeElement.tagName)) return;
+          if (ev.key === 'ArrowLeft' && document.activeElement !== scrub) seekG(gNow() - 5);
+          else if (ev.key === 'ArrowRight' && document.activeElement !== scrub) seekG(gNow() + 5);
+        };
+        document.addEventListener('keydown', keyHandler);
+        update();
+        return;
+      }
       video.playbackRate = speed * m.rate;
       video.volume = store.get('volumen', 0.8);
       const playBtn = $('#btn-play', root);
@@ -784,25 +820,6 @@ app.views.partida = (() => {
       });
       $('#btn-full', root).onclick = () => { const s = $('#stage', root); document.fullscreenElement ? document.exitFullscreen() : s.requestFullscreen().catch(() => { }); };
       document.onfullscreenchange = () => { const b = $('#btn-full', root); if (b) b.innerHTML = ico(document.fullscreenElement ? 'minimize' : 'maximize', 18) + '<span class="sr">Pantalla completa</span>'; };
-
-      // Barra de tiempo: clic o arrastrar.
-      const scrub = $('#scrub', root);
-      const toG = (ev) => { const b = scrub.getBoundingClientRect(); return Math.min(1, Math.max(0, (ev.clientX - b.left) / b.width)) * m.dur; };
-      let dragging = false;
-      scrub.onpointerdown = (ev) => { dragging = true; scrub.setPointerCapture(ev.pointerId); seekG(toG(ev)); };
-      const hover = $('#scrub-hover', root);
-      scrub.onpointermove = (ev) => {
-        if (dragging) seekG(toG(ev));
-        const b = scrub.getBoundingClientRect();
-        hover.style.left = Math.min(b.width - 24, Math.max(24, ev.clientX - b.left)) + 'px';
-        hover.textContent = clock(toG(ev)); hover.classList.remove('hidden');
-      };
-      scrub.onpointerleave = () => hover.classList.add('hidden');
-      scrub.onpointerup = () => { dragging = false; };
-      scrub.onkeydown = (ev) => {
-        if (ev.key === 'ArrowLeft') { seekG(gNow() - 5); ev.preventDefault(); }
-        if (ev.key === 'ArrowRight') { seekG(gNow() + 5); ev.preventDefault(); }
-      };
 
       $('#btn-clip', root).onclick = () => {
         const b = $('#btn-clip', root);
@@ -920,7 +937,7 @@ app.views.estadisticas = (() => {
 
   return {
     async enter(root, carpeta) {
-      if (!carpeta) { root.innerHTML = '<div class="empty"><h2>Elige una partida</h2><p>Abre una desde <a href="#/biblioteca">Partidas</a>.</p></div>'; return; }
+      if (!carpeta) { root.innerHTML = `<div class="empty"><span class="e-ico">${ico('square-play', 26)}</span><h2>Elige una partida</h2><p>Abre una partida desde tu biblioteca para verla aquí.</p><div class="e-acts"><a class="btn primary" href="#/biblioteca">${ico('library-big', 16)}Ir a tus partidas</a></div></div>`; return; }
       root.innerHTML = '<p class="dim">Cargando…</p>';
       const m = await Game.load(carpeta);
       const last = Game.snapAt(m, m.dur);
