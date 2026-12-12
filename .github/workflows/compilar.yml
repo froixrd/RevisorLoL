@@ -45,6 +45,7 @@ jobs:
           Get-ChildItem $dest -Recurse | Select-Object FullName, Length | Format-Table -AutoSize
 
       - name: Probar que arranca y que el grabador funciona
+        timeout-minutes: 6
         shell: pwsh
         run: |
           $exe = "$env:RUNNER_TEMP/RevisorLoL/RevisorLoL.exe"
@@ -53,7 +54,8 @@ jobs:
 
           # 1) El grabador: graba 4 segundos de la pantalla (comprueba que la librería carga).
           $video = "$env:RUNNER_TEMP/prueba.mp4"
-          $p = Start-Process $exe -ArgumentList "--probar-grabador", "`"$video`"" -PassThru -Wait
+          $p = Start-Process $exe -ArgumentList "--probar-grabador", "`"$video`"" -PassThru
+          if (-not $p.WaitForExit(120000)) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; Write-Output "::warning title=Grabador::La prueba se quedó colgada y se cerró a la fuerza" }
           $size = if (Test-Path $video) { (Get-Item $video).Length } else { 0 }
           $msg = "Prueba del grabador: código $($p.ExitCode), vídeo de $size bytes"
           if (Test-Path $log) { $msg += " | " + ((Get-Content $log -Raw) -replace "`r?`n", " ") }

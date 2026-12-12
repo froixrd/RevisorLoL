@@ -170,8 +170,12 @@ namespace RevisorLoL
 
         public void Dispose()
         {
-            try { _rec?.Dispose(); } catch { }
+            var rec = _rec;
             _rec = null;
+            if (rec == null) return;
+            // Liberar la librería nativa en segundo plano: si se atasca, no bloquea al resto del programa.
+            var t = Task.Run(() => { try { rec.Dispose(); } catch (Exception ex) { Log.Error("Error al liberar el grabador", ex); } });
+            if (!t.Wait(TimeSpan.FromSeconds(10))) Log.Error("El grabador tardó demasiado en liberarse");
         }
     }
 }

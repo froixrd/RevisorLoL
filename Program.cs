@@ -47,26 +47,40 @@ namespace RevisorLoL
 
         private static int RecorderSelfTest(string path)
         {
-            try
+            // Todo con límite de tiempo: si la librería se queda colgada, la prueba lo dice en vez de esperar sin fin.
+            var task = Task.Run(() =>
             {
-                var settings = new AppSettings { Fps = 30, CalidadMbps = 4 };
-                var rec = new GameRecorder();
-                if (!rec.TryStart(path, settings, null))
+                try
                 {
-                    Log.Error("Prueba del grabador: " + rec.Error);
-                    return 2;
+                    var settings = new AppSettings { Fps = 30, CalidadMbps = 4 };
+                    var rec = new GameRecorder();
+                    Log.Info("Prueba: empezando a grabar");
+                    if (!rec.TryStart(path, settings, null))
+                    {
+                        Log.Error("Prueba del grabador: " + rec.Error);
+                        return 2;
+                    }
+                    Log.Info("Prueba: grabando");
+                    Thread.Sleep(4000);
+                    Log.Info($"Prueba: parando (segundos de vídeo: {rec.VideoSeconds:0.0})");
+                    string result = rec.StopAsync().GetAwaiter().GetResult();
+                    Log.Info("Prueba: parado, archivo " + (result ?? "(ninguno)"));
+                    bool ok = result != null && System.IO.File.Exists(path) && new System.IO.FileInfo(path).Length > 0;
+                    if (!ok) Log.Error("Prueba del grabador: no se creó el vídeo. " + rec.Error);
+                    return ok ? 0 : 3;
                 }
-                Thread.Sleep(4000);
-                string result = rec.StopAsync().GetAwaiter().GetResult();
-                bool ok = result != null && System.IO.File.Exists(path) && new System.IO.FileInfo(path).Length > 0;
-                if (!ok) Log.Error("Prueba del grabador: no se creó el vídeo. " + rec.Error);
-                return ok ? 0 : 3;
-            }
-            catch (Exception ex)
+                catch (Exception ex)
+                {
+                    Log.Error("Prueba del grabador", ex);
+                    return 4;
+                }
+            });
+            if (!task.Wait(TimeSpan.FromSeconds(90)))
             {
-                Log.Error("Prueba del grabador", ex);
-                return 4;
+                Log.Error("Prueba del grabador: se quedó colgada");
+                Environment.Exit(5);
             }
+            return task.Result;
         }
     }
 }
