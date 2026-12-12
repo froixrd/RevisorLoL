@@ -46,6 +46,8 @@ tienen; si falta, el programa lo avisa y da el enlace de Microsoft).
   replays del parche actual: los de parches anteriores ya no se pueden convertir, pero sus datos sí.
 - Los iconos de campeones, objetos, hechizos y runas, y el mapa, vienen de **Data Dragon**,
   el servicio público de Riot. Nada más sale de tu PC.
+- La interfaz usa la tipografía [Archivo](https://github.com/Omnibus-Type/Archivo) (licencia OFL) y los
+  iconos de [Lucide](https://lucide.dev) (licencia ISC), incluidos en el programa para que funcione sin internet.
 
 ## Compilar
 

@@ -15,11 +15,15 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { } }
 };
 function toast(text, ms = 2600) {
+  document.querySelectorAll('.toast').forEach(x => x.remove());
   const t = document.createElement('div');
   t.className = 'toast'; t.setAttribute('role', 'status'); t.textContent = text;
   document.body.appendChild(t);
-  setTimeout(() => t.remove(), ms);
+  requestAnimationFrame(() => t.classList.add('show'));
+  setTimeout(() => { t.classList.remove('show'); setTimeout(() => t.remove(), 250); }, ms);
 }
+// Datos sueltos (posición, modo, duración, fecha) separados por espacio, sin puntos medios.
+const meta = (parts, cls = 'meta') => `<span class="${cls}">${parts.filter(Boolean).map(x => `<span>${x}</span>`).join('')}</span>`;
 
 // ---------- Comunicación con el programa (C#) ----------
 const host = (() => {
@@ -159,21 +163,20 @@ const recStatus = (() => {
   let last = { estado: 'esperando' };
   function render() {
     const el = $('#rec-status');
-    const s = last;
+    const st = norm(last);
+    el.classList.toggle('live', st.estado === 'grabando');
     let html;
-    if (s.Estado === 'grabando' || s.estado === 'grabando') {
-      const st = norm(s);
-      html = `<span class="dot rec" aria-hidden="true"></span><span>Grabando ${esc(DD.champName(st.campeonId) || st.campeon || '')} · <span class="mono">${clock(st.tiempo)}</span>${st.conVideo ? '' : ' · sin vídeo'}</span>
-              <button class="btn" id="btn-parar">Parar</button>`;
-    } else if (norm(s).estado === 'guardando') {
-      html = `<span class="dot on" aria-hidden="true"></span><span>Guardando la partida…</span>`;
-    } else if (norm(s).estado === 'apagado') {
-      html = `<span class="dot" aria-hidden="true"></span><span>Grabación automática apagada</span>`;
+    if (st.estado === 'grabando') {
+      html = `<span class="dot" aria-hidden="true"></span><span class="time num" title="Grabando ${esc(DD.champName(st.campeonId) || st.campeon || '')}">${clock(st.tiempo)}</span>
+              <button class="btn sm" id="btn-parar" title="Parar la grabación">${ico('square', 14)}<span class="sr">Parar</span></button>`;
+    } else if (st.estado === 'guardando') {
+      html = `<span class="dot on" aria-hidden="true"></span><span>Guardando</span>`;
+    } else if (st.estado === 'apagado') {
+      html = `<span class="dot" aria-hidden="true"></span><span title="La grabación automática está apagada (Ajustes)">Apagado</span>`;
     } else {
-      html = `<span class="dot on" aria-hidden="true"></span><span>Esperando partida</span>`;
+      html = `<span class="dot on" aria-hidden="true"></span><span title="Graba sola cada partida que empieces">Esperando partida</span>`;
     }
-    const err = norm(s).error;
-    if (err) html += `<span class="neg" title="${esc(err)}">· problema con el vídeo</span>`;
+    if (st.error) html += `<span class="warn" title="${esc(st.error)}">${ico('circle-alert', 16)}<span class="sr">Problema con el vídeo</span></span>`;
     el.innerHTML = html;
     const b = $('#btn-parar');
     if (b) b.onclick = () => host.call('parar').catch(e => toast(e.message));
@@ -217,7 +220,7 @@ const app = {
     view.innerHTML = '';
     app.current = app.views[name];
     try { await app.current.enter(view, arg); }
-    catch (e) { view.innerHTML = `<div class="panel empty"><h2>Algo ha fallado</h2><p>${esc(e.message)}</p></div>`; }
+    catch (e) { view.innerHTML = `<div class="empty"><h2>Algo ha fallado</h2><p>${esc(e.message)}</p></div>`; }
   }
 };
 
@@ -253,8 +256,8 @@ const conv = (() => {
       if (!c) return '';
       if (ACTIVE.includes(c.estado)) {
         return `<span class="conv" data-conv="${c.id}"><span class="conv-bar"><span style="width:${Math.max(3, c.pct)}%"></span></span>
-          <span class="conv-msg">${esc(c.mensaje || c.estado)}${c.enCola ? ` · ${c.enCola} más en cola` : ''}</span>
-          <button class="btn" data-cancel="${c.id}">Cancelar</button></span>`;
+          <span class="conv-msg">${esc(c.mensaje || c.estado)}${c.enCola ? `, ${c.enCola} más en cola` : ''}</span>
+          <button class="btn ghost sm" data-cancel="${c.id}">${ico('x', 14)}Cancelar</button></span>`;
       }
       if (c.estado === 'error') return `<span class="conv err" data-conv="${c.id}"><span class="conv-msg neg">${esc(c.mensaje)}</span></span>`;
       return '';
@@ -268,7 +271,7 @@ const champOf = (p) => p.campeonId && !/^\d+$/.test(String(p.campeonId)) ? p.cam
 const rivalOf = (p) => p.rivalId || (p.rivalKey ? DD.champIdFromKey(p.rivalKey) : '') || '';
 const whenText = (iso) => {
   const date = iso ? new Date(iso) : null;
-  return date && !isNaN(date) ? date.toLocaleDateString('es-ES', { day: 'numeric', month: 'short' }) + ' · ' + date.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }) : '';
+  return date && !isNaN(date) ? date.toLocaleDateString('es-ES', { day: 'numeric', month: 'short' }) + ', ' + date.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }) : '';
 };
 
 async function exportFile(carpeta, archivo, nombre) {
@@ -292,26 +295,26 @@ app.views.biblioteca = (() => {
   function card(p) {
     const win = p.resultado === 'Victoria', loss = p.resultado === 'Derrota';
     const champ = champOf(p), riv = rivalOf(p);
-    const rival = riv ? ` vs ${esc(DD.champName(riv))}` : '';
     const busy = p.idPartida && conv.active(p.idPartida);
+    const acts = [];
+    if (p.video) acts.push(`<button class="btn ghost icon sm" data-export="${esc(p.carpeta)}" data-name="${esc(exportName(p))}" title="Guardar vídeo (MP4)">${ico('download', 17)}<span class="sr">Guardar vídeo</span></button>`);
+    else if (p.idPartida && !busy) acts.push(`<button class="btn ghost icon sm" data-convert="${p.idPartida}" data-champ="${esc(champ)}" title="Convertir el replay en vídeo">${ico('film', 17)}<span class="sr">Convertir a vídeo</span></button>`);
+    acts.push(`<button class="btn ghost icon sm" data-open="${esc(p.carpeta)}" title="Abrir la carpeta">${ico('folder-open', 17)}<span class="sr">Abrir la carpeta</span></button>`);
+    acts.push(`<button class="btn ghost icon sm danger" data-del="${esc(p.carpeta)}" title="Enviar a la papelera">${ico('trash-2', 17)}<span class="sr">Borrar</span></button>`);
     return `<a class="card" href="#/partida/${encodeURIComponent(p.carpeta)}">
-      <span class="thumb">
+      <span class="art">
         <img src="${esc(DD.splash(champ))}" alt="" loading="lazy" onerror="this.remove()">
-        ${win || loss ? `<span class="pill ${win ? 'win' : 'loss'}">${esc(p.resultado)}</span>` : ''}
-        <span class="dur">${clock(p.duracion)}</span>
-        ${p.video ? '' : `<span class="novideo">${busy ? 'Convirtiendo…' : 'Sin vídeo'}</span>`}
+        ${p.video ? '' : `<span class="badge-l">${busy ? 'Convirtiendo…' : 'Sin vídeo'}</span>`}
+        <span class="badge-r">${clock(p.duracion)}</span>
       </span>
-      <span class="body">
-        <span class="title">${champIcon(champ)}<strong>${esc(DD.champName(champ))}${rival}</strong></span>
-        <span class="dim">${esc([POS[p.posicion], modo(p.modo)].filter(Boolean).join(' · '))}</span>
-        <span class="stats"><span><span class="dimmer">KDA </span>${esc(p.kda || '—')}</span><span><span class="dimmer">Súbditos </span>${esc(p.cs || '—')}</span><span class="dimmer">${esc(whenText(p.fecha))}</span></span>
-        ${p.idPartida ? conv.html(p.idPartida) : ''}
-        <span class="actions">
-          ${p.video ? `<button class="btn" data-export="${esc(p.carpeta)}" data-name="${esc(exportName(p))}" title="Guardar una copia del vídeo (MP4) donde quieras">Guardar vídeo</button>` :
-            p.idPartida && !busy ? `<button class="btn primary" data-convert="${p.idPartida}" data-champ="${esc(champ)}" title="Descarga el replay de LoL y lo graba en vídeo">Convertir a vídeo</button>` : ''}
-          <button class="btn" data-open="${esc(p.carpeta)}" title="Abrir la carpeta de esta partida">Carpeta</button>
-          <button class="btn danger" data-del="${esc(p.carpeta)}" title="Enviar a la papelera">Borrar</button>
+      <span class="info">
+        <span class="who">
+          <span class="champ">${esc(DD.champName(champ))}${riv ? ` <span class="vs">vs ${esc(DD.champName(riv))}</span>` : ''}</span>
+          <span class="line">${win || loss ? `<span class="res ${win ? 'win' : 'loss'}">${esc(p.resultado)}</span>` : ''}<span class="num">${esc(p.kda || '—')}</span>${p.cs ? `<span class="dim"><span class="num">${esc(p.cs)}</span> súbditos</span>` : ''}</span>
+          ${meta([esc(POS[p.posicion] || modo(p.modo)), esc(whenText(p.fecha))])}
+          ${p.idPartida ? conv.html(p.idPartida) : ''}
         </span>
+        <span class="acts">${acts.join('')}</span>
       </span>
     </a>`;
   }
@@ -322,19 +325,19 @@ app.views.biblioteca = (() => {
     const gone = UNAVAILABLE.includes(g.replay);
     const busy = conv.active(g.idPartida);
     const actions = [];
-    if (g.carpeta) actions.push(`<a class="btn" href="#/partida/${encodeURIComponent(g.carpeta)}">${g.video ? 'Ver' : 'Ver datos'}</a>`);
+    if (g.carpeta) actions.push(`<a class="btn" href="#/partida/${encodeURIComponent(g.carpeta)}">${g.video ? ico('play', 15) + 'Ver' : 'Ver datos'}</a>`);
     else actions.push(`<button class="btn" data-analyze="${g.idPartida}" data-champ="${esc(champ)}" title="Guarda el oro, las muertes, el mapa y los objetos de esta partida">Analizar</button>`);
-    if (g.video) actions.push(`<button class="btn" data-export="${esc(g.carpeta)}" data-name="${esc(DD.champName(champ) + ' ' + (g.fecha || '').slice(0, 10))}">Guardar vídeo</button>`);
+    if (g.video) actions.push(`<button class="btn icon" data-export="${esc(g.carpeta)}" data-name="${esc(DD.champName(champ) + ' ' + (g.fecha || '').slice(0, 10))}" title="Guardar vídeo (MP4)">${ico('download', 17)}<span class="sr">Guardar vídeo</span></button>`);
     else if (gone) actions.push(`<span class="tag" title="LoL solo guarda los replays del parche actual: este ya no se puede ver">Replay caducado</span>`);
-    else if (!busy) actions.push(`<button class="btn primary" data-convert="${g.idPartida}" data-champ="${esc(champ)}" title="Descarga el replay de LoL y lo graba en vídeo siguiendo a tu campeón">Convertir a vídeo</button>`);
+    else if (!busy) actions.push(`<button class="btn primary" data-convert="${g.idPartida}" data-champ="${esc(champ)}" title="Descarga el replay de LoL y lo graba en vídeo siguiendo a tu campeón">${ico('film', 16)}Convertir a vídeo</button>`);
     return `<div class="hrow">
       ${champIcon(champ, 'round')}
       <div class="h-main">
-        <div class="h-title"><strong>${esc(DD.champName(champ))}</strong>${win || loss ? `<span class="pill ${win ? 'win' : 'loss'} inline">${esc(g.resultado)}</span>` : ''}${g.video ? '<span class="tag ok">Vídeo</span>' : g.carpeta ? '<span class="tag">Datos</span>' : ''}</div>
-        <div class="dim">${esc([modo(g.modo), clock(g.duracion), whenText(g.fecha)].filter(Boolean).join(' · '))}</div>
+        <div class="h-title">${esc(DD.champName(champ))}${win || loss ? `<span class="res ${win ? 'win' : 'loss'}">${esc(g.resultado)}</span>` : ''}${g.video ? '<span class="tag ok">Vídeo</span>' : g.carpeta ? '<span class="tag">Datos guardados</span>' : ''}</div>
+        ${meta([esc(modo(g.modo)), `<span class="num">${clock(g.duracion)}</span>`, esc(whenText(g.fecha))])}
         ${conv.html(g.idPartida)}
       </div>
-      <div class="h-kda"><span>${esc(g.kda || '—')}</span><span class="dimmer">${g.cs ? g.cs + ' súbditos' : ''}</span></div>
+      <div class="h-kda"><span class="num">${esc(g.kda || '—')}</span><small>${g.cs ? `<span class="num">${g.cs}</span> súbditos` : ''}</small></div>
       <div class="h-actions">${actions.join('')}</div>
     </div>`;
   }
@@ -343,24 +346,25 @@ app.views.biblioteca = (() => {
     const list = (data.partidas || []).filter(p =>
       (filter === 'todas' || (filter === 'victorias' ? p.resultado === 'Victoria' : p.resultado === 'Derrota')) &&
       (!q || DD.champName(champOf(p)).toLowerCase().includes(q) || DD.champName(rivalOf(p)).toLowerCase().includes(q)));
-    $('#lib-count', root).textContent = `${(data.partidas || []).length} partidas · ${num(data.gb, 1)} GB en ${data.carpeta}`;
+    $('#lib-count', root).textContent = `${(data.partidas || []).length} partidas, ${num(data.gb, 1)} GB en ${data.carpeta}`;
+    const c = $('#lib-n', root); if (c) c.textContent = (data.partidas || []).length || '';
     $('#lib-cards', root).innerHTML = list.length ? list.map(card).join('') :
       (data.partidas || []).length ? '<div class="empty">Ninguna partida coincide.</div>' :
-      `<div class="panel empty"><h2>Todavía no hay partidas</h2><p>Deja el programa abierto (o en la bandeja) y juega: cada partida se graba sola.<br>
+      `<div class="empty"><h2>Todavía no hay partidas</h2><p>Deja el programa abierto (o en la bandeja) y juega: cada partida se graba sola.<br>
         También puedes traer tus últimas partidas desde <a href="#" data-gotab="historial">el historial de LoL</a> y convertir sus replays en vídeo.</p></div>`;
     root.querySelectorAll('[data-filter]').forEach(b => b.classList.toggle('on', b.dataset.filter === filter));
   }
 
   function renderHist() {
     const box = $('#lib-hist', root);
-    if (histError) { box.innerHTML = `<div class="panel empty"><h2>No se pudo leer el historial</h2><p>${esc(histError)}</p></div>`; return; }
+    if (histError) { box.innerHTML = `<div class="empty"><h2>No se pudo leer el historial</h2><p>${esc(histError)}</p></div>`; return; }
     if (!hist) { box.innerHTML = '<p class="dim">Leyendo tus últimas partidas del cliente de LoL…</p>'; return; }
     if (!hist.conectado) {
-      box.innerHTML = `<div class="panel empty"><h2>Abre el cliente de LoL</h2><p>El historial y los replays los da el cliente de League of Legends.<br>Ábrelo, inicia sesión y pulsa Actualizar.</p></div>`;
+      box.innerHTML = `<div class="empty"><h2>Abre el cliente de LoL</h2><p>El historial y los replays los da el cliente de League of Legends.<br>Ábrelo, inicia sesión y pulsa Actualizar.</p></div>`;
       return;
     }
     const games = (hist.partidas || []).filter(g => !q || DD.champName(DD.champIdFromKey(g.campeonKey) || '').toLowerCase().includes(q));
-    box.innerHTML = games.length ? `<div class="panel hlist">${games.map(histRow).join('')}</div>` : '<div class="empty">No hay partidas.</div>';
+    box.innerHTML = games.length ? `<div class="hlist">${games.map(histRow).join('')}</div>` : '<div class="empty">No hay partidas.</div>';
   }
 
   function render() {
@@ -387,24 +391,21 @@ app.views.biblioteca = (() => {
     async enter(r) {
       root = r;
       root.innerHTML = `
-        <div class="lib-head">
-          <div>
-            <div class="seg big" role="tablist" aria-label="Partidas">
-              <button role="tab" data-libtab="guardadas">Tus partidas</button><button role="tab" data-libtab="historial">Historial de LoL</button>
-            </div>
-            <div class="dim" id="lib-count" style="margin-top:8px">Cargando…</div>
-            <div class="dim hidden" id="lib-hint" style="margin-top:8px">Tus últimas 20 partidas. <b>Analizar</b> guarda sus datos; <b>Convertir a vídeo</b> descarga el replay y lo graba para verlo aquí.</div>
+        <div class="page-head">
+          <div class="title-tabs" role="tablist" aria-label="Partidas">
+            <button role="tab" data-libtab="guardadas">Tus partidas<span class="count" id="lib-n"></span></button><button role="tab" data-libtab="historial">Historial de LoL</button>
           </div>
           <div class="toolbar">
             <div class="seg" role="group" aria-label="Filtrar" id="lib-filters">
               <button data-filter="todas">Todas</button><button data-filter="victorias">Victorias</button><button data-filter="derrotas">Derrotas</button>
             </div>
-            <label class="dimmer" for="lib-q" style="position:absolute;left:-9999px">Buscar campeón</label>
-            <input id="lib-q" class="search" placeholder="Buscar campeón" autocomplete="off">
-            <button class="btn" id="lib-folder">Abrir carpeta</button>
-            <button class="btn hidden" id="lib-refresh">Actualizar</button>
+            <label class="field">${ico('search', 16)}<span class="sr">Buscar campeón</span><input id="lib-q" class="search" placeholder="Buscar campeón" autocomplete="off"></label>
+            <button class="btn icon" id="lib-folder" title="Abrir la carpeta de las partidas">${ico('folder-open', 18)}<span class="sr">Abrir la carpeta</span></button>
+            <button class="btn hidden" id="lib-refresh">${ico('refresh-cw', 16)}Actualizar</button>
           </div>
         </div>
+        <p class="page-sub" id="lib-count">Cargando…</p>
+        <p class="page-sub hidden" id="lib-hint">Tus últimas 20 partidas en LoL. Analizar guarda sus datos; Convertir a vídeo descarga el replay y lo graba para verlo aquí.</p>
         <div id="lib-saved"><div class="cards" id="lib-cards"></div></div>
         <div id="lib-hist" class="hidden"></div>`;
       root.querySelectorAll('[data-filter]').forEach(b => b.onclick = () => { filter = b.dataset.filter; store.set('filtro', filter); render(); });
@@ -477,58 +478,63 @@ app.views.ajustes = {
   async enter(root) {
     const a = await host.call('ajustes');
     root.innerHTML = `
-      <h1>Ajustes</h1>
-      <form class="panel pad form" id="f">
-        <label class="k" for="carpeta">Carpeta de las partidas</label>
-        <div class="path-row"><input id="carpeta" class="text" value="${esc(a.carpeta)}"><button type="button" class="btn" id="elegir">Elegir…</button></div>
+      <div class="page-head" style="margin-bottom:28px"><h1>Ajustes</h1></div>
+      <form class="settings" id="f">
+        <section>
+          <h2>Partidas</h2>
+          <label class="k" for="carpeta">Carpeta</label>
+          <div class="path-row"><input id="carpeta" class="text" value="${esc(a.carpeta)}"><button type="button" class="btn" id="elegir">${ico('folder-open', 16)}Elegir</button></div>
+          <span class="k">Al empezar una partida</span>
+          <div class="stack"><label class="check"><input type="checkbox" class="switch" id="automatica" ${a.automatica ? 'checked' : ''}> Grabarla automáticamente</label></div>
+        </section>
 
-        <span class="k">Grabación automática</span>
-        <label class="check"><input type="checkbox" id="automatica" ${a.automatica ? 'checked' : ''}> Grabar cada partida al empezar</label>
+        <section>
+          <h2>Vídeo</h2>
+          <label class="k" for="queGrabar">Qué grabar</label>
+          <select id="queGrabar">
+            <option value="pantalla" ${a.queGrabar === 'pantalla' ? 'selected' : ''}>La pantalla donde está el juego (recomendado)</option>
+            <option value="ventana" ${a.queGrabar === 'ventana' ? 'selected' : ''}>Solo la ventana del juego</option>
+          </select>
+          <span class="help">Solo la ventana no funciona si juegas en pantalla completa exclusiva.</span>
+          <label class="k" for="fps">Imágenes por segundo</label>
+          <select id="fps"><option value="60" ${a.fps === 60 ? 'selected' : ''}>60</option><option value="30" ${a.fps === 30 ? 'selected' : ''}>30, ocupa menos</option></select>
+          <label class="k" for="calidad">Calidad</label>
+          <select id="calidad">
+            <option value="6" ${a.calidad === 6 ? 'selected' : ''}>Normal, unos 45 MB por minuto</option>
+            <option value="10" ${a.calidad === 10 ? 'selected' : ''}>Alta, unos 75 MB por minuto</option>
+            <option value="16" ${a.calidad === 16 ? 'selected' : ''}>Muy alta, unos 120 MB por minuto</option>
+          </select>
+          <span class="k">Resolución</span>
+          <div class="stack"><label class="check"><input type="checkbox" class="switch" id="limitar1080" ${a.limitar1080 ? 'checked' : ''}> Reducir a 1080p si tu pantalla es más grande</label></div>
+          <span class="k">Sonido</span>
+          <div class="stack">
+            <label class="check"><input type="checkbox" class="switch" id="sonido" ${a.sonido ? 'checked' : ''}> Grabar el sonido</label>
+            <label class="check"><input type="checkbox" class="switch" id="soloJuego" ${a.soloJuego ? 'checked' : ''}> Solo el del juego, sin Discord ni música</label>
+            <label class="check"><input type="checkbox" class="switch" id="microfono" ${a.microfono ? 'checked' : ''}> Grabar también tu micrófono</label>
+          </div>
+        </section>
 
-        <label class="k" for="queGrabar">Qué grabar</label>
-        <select id="queGrabar">
-          <option value="pantalla" ${a.queGrabar === 'pantalla' ? 'selected' : ''}>La pantalla donde está el juego (recomendado)</option>
-          <option value="ventana" ${a.queGrabar === 'ventana' ? 'selected' : ''}>Solo la ventana del juego</option>
-        </select>
-        <span class="help">"Solo la ventana" no funciona si juegas en pantalla completa exclusiva.</span>
+        <section>
+          <h2>Replays</h2>
+          <label class="k" for="velocidadConversion">Convertir a vídeo</label>
+          <select id="velocidadConversion">
+            <option value="1" ${a.velocidadConversion !== 2 ? 'selected' : ''}>A velocidad normal, con sonido</option>
+            <option value="2" ${a.velocidadConversion === 2 ? 'selected' : ''}>Al doble de rápido, sin sonido</option>
+          </select>
+          <span class="help">A velocidad normal tarda lo que dura la partida; al doble, la mitad. Mientras convierte, LoL abre el replay en una ventana: no la cierres.</span>
+        </section>
 
-        <label class="k" for="fps">Imágenes por segundo</label>
-        <select id="fps"><option value="60" ${a.fps === 60 ? 'selected' : ''}>60</option><option value="30" ${a.fps === 30 ? 'selected' : ''}>30 (ocupa menos)</option></select>
-
-        <label class="k" for="calidad">Calidad</label>
-        <select id="calidad">
-          <option value="6" ${a.calidad === 6 ? 'selected' : ''}>Normal · unos 45 MB por minuto</option>
-          <option value="10" ${a.calidad === 10 ? 'selected' : ''}>Alta · unos 75 MB por minuto</option>
-          <option value="16" ${a.calidad === 16 ? 'selected' : ''}>Muy alta · unos 120 MB por minuto</option>
-        </select>
-
-        <span class="k">Resolución</span>
-        <label class="check"><input type="checkbox" id="limitar1080" ${a.limitar1080 ? 'checked' : ''}> Reducir a 1080p si tu pantalla es más grande</label>
-
-        <span class="k">Sonido</span>
-        <div style="display:flex;flex-direction:column;gap:8px">
-          <label class="check"><input type="checkbox" id="sonido" ${a.sonido ? 'checked' : ''}> Grabar el sonido</label>
-          <label class="check"><input type="checkbox" id="soloJuego" ${a.soloJuego ? 'checked' : ''}> Solo el sonido del juego (sin Discord ni música)</label>
-          <label class="check"><input type="checkbox" id="microfono" ${a.microfono ? 'checked' : ''}> Grabar también tu micrófono</label>
-        </div>
-
-        <label class="k" for="velocidadConversion">Convertir replays</label>
-        <select id="velocidadConversion">
-          <option value="1" ${a.velocidadConversion !== 2 ? 'selected' : ''}>A velocidad normal, con sonido (tarda lo que dura la partida)</option>
-          <option value="2" ${a.velocidadConversion === 2 ? 'selected' : ''}>Al doble de rápido, sin sonido (tarda la mitad)</option>
-        </select>
-        <span class="help">Mientras se convierte, LoL abre el replay en una ventana: no la cierres. Si empiezas a jugar, espera a que acabes.</span>
-
-        <span class="k">Al cerrar la ventana</span>
-        <label class="check"><input type="checkbox" id="minimizarAlCerrar" ${a.minimizarAlCerrar ? 'checked' : ''}> Seguir en la bandeja (para no perder partidas)</label>
-
-        <span class="k">Inicio</span>
-        <label class="check"><input type="checkbox" id="iniciarConWindows" ${a.iniciarConWindows ? 'checked' : ''}> Abrir con Windows (en la bandeja)</label>
-
-        <span></span>
-        <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn primary" type="submit">Guardar</button><button class="btn" type="button" id="log">Ver registro de errores</button></div>
+        <section>
+          <h2>Programa</h2>
+          <span class="k">Al cerrar la ventana</span>
+          <div class="stack"><label class="check"><input type="checkbox" class="switch" id="minimizarAlCerrar" ${a.minimizarAlCerrar ? 'checked' : ''}> Seguir en la bandeja para no perder partidas</label></div>
+          <span class="k">Al encender el PC</span>
+          <div class="stack"><label class="check"><input type="checkbox" class="switch" id="iniciarConWindows" ${a.iniciarConWindows ? 'checked' : ''}> Abrir con Windows, en la bandeja</label></div>
+          <span></span>
+          <div class="form-actions"><button class="btn primary" type="submit">Guardar cambios</button><button class="btn ghost" type="button" id="log">Ver registro de errores</button></div>
+        </section>
       </form>
-      <p class="dimmer">Los iconos y nombres de campeones y objetos vienen de Data Dragon, el servicio público de Riot Games. Revisor no está respaldado por Riot Games.</p>`;
+      <p class="footnote" style="margin-top:40px">Los iconos y nombres de campeones y objetos vienen de Data Dragon, el servicio público de Riot Games. Revisor no está respaldado por Riot Games.</p>`;
     $('#elegir', root).onclick = async () => {
       try { const p = await host.call('elegirCarpeta'); if (p) $('#carpeta', root).value = p; } catch (e) { toast(e.message); }
     };
@@ -543,7 +549,7 @@ app.views.ajustes = {
         minimizarAlCerrar: v('minimizarAlCerrar').checked, iniciarConWindows: v('iniciarConWindows').checked,
         velocidadConversion: +v('velocidadConversion').value
       };
-      try { await host.call('guardarAjustes', { ajustes }); toast('Ajustes guardados'); }
+      try { await host.call('guardarAjustes', { ajustes }); toast('Cambios guardados'); }
       catch (err) { toast(err.message); }
     };
   }

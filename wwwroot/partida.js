@@ -265,9 +265,9 @@ const Game = (() => {
   // ---- Eventos ----
   const DRAG = { Fire: 'infernal', Water: 'oceánico', Earth: 'de montaña', Air: 'de nubes', Hextech: 'hextech', Chemtech: 'quimtech', Elder: 'ancestral' };
   const KINDS = {
-    muerte: ['Muerte', '#FF8A4C'], asesinato: ['Asesinato', '#5B9BFF'], asistencia: ['Asistencia', '#8DB8FF'],
-    objetivo: ['Objetivo', '#E9B949'], objetivoRival: ['Objetivo', '#FF8A4C'], torre: ['Torre', '#38D1BF'], torreRival: ['Torre', '#FF8A4C'],
-    pelea: ['Pelea', '#38D1BF'], otro: ['Partida', '#9AA7B4'], fase: ['Fase', '#9AA7B4'], fin: ['Final', '#38D1BF'], kill: ['Asesinato', '#7D8A97']
+    muerte: ['Muerte', '#FF6B6B'], asesinato: ['Asesinato', '#5EA0FF'], asistencia: ['Asistencia', '#9CC3FF'],
+    objetivo: ['Objetivo', '#E5C060'], objetivoRival: ['Objetivo', '#FF6B6B'], torre: ['Torre', '#5EA0FF'], torreRival: ['Torre', '#FF6B6B'],
+    pelea: ['Pelea', '#5EA0FF'], otro: ['Partida', '#8E909A'], fase: ['Fase', '#6C6E78'], fin: ['Final', '#ECEDEF'], kill: ['Asesinato', '#6C6E78']
   };
 
   function killPosition(m, g, victim) {
@@ -420,7 +420,7 @@ const Game = (() => {
     return out;
   }
 
-  return { load, snapAt, positionsAt, itemsGold, invalidate: (c) => cache.delete(c) };
+  return { load, snapAt, positionsAt, itemsGold, goldAt: goldDiffAt, invalidate: (c) => cache.delete(c) };
 })();
 
 // ---- Piezas de interfaz compartidas por "Ver partida" y "Estadísticas" ----
@@ -428,41 +428,42 @@ function matchHeader(m) {
   const last = Game.snapAt(m, m.dur);
   const p = last && last.p ? last.p[m.me.i] : null;
   const pos = { TOP: 'Línea superior', JUNGLE: 'Jungla', MIDDLE: 'Línea central', BOTTOM: 'Tirador', UTILITY: 'Apoyo' }[m.me.posicion] || '';
-  const res = m.result === 'Victoria' ? '<span class="pill win">Victoria</span>' : m.result === 'Derrota' ? '<span class="pill loss">Derrota</span>' : '';
-  const date = m.d.creado ? new Date(m.d.creado).toLocaleString('es-ES', { dateStyle: 'medium', timeStyle: 'short' }) : '';
-  return `<section class="panel match-head">
-    <div class="vs">${champIcon(m.me.campeonId, 'lg round blue')}${m.rival ? '<span class="dim">vs</span>' + champIcon(m.rival.campeonId, 'lg round red') : ''}</div>
-    <div class="who"><h1>${esc(DD.champName(m.me.campeonId))}${m.rival ? ' vs ' + esc(DD.champName(m.rival.campeonId)) : ''}</h1>
-      <span class="dim">${esc([pos, modo(m.mode), clock(m.dur), date].filter(Boolean).join(' · '))}</span></div>
-    ${res}
-    ${p ? `<div class="kpis">
-      <div class="kpi"><span class="k">K / D / A</span><span class="v">${p.k} / ${p.d} / ${p.a}</span></div>
-      <div class="kpi"><span class="k">Súbditos</span><span class="v">${p.cs}</span></div>
-      <div class="kpi"><span class="k">Súbditos/min</span><span class="v">${num(p.cs / Math.max(1, m.dur / 60), 1)}</span></div>
-      <div class="kpi"><span class="k">Nivel</span><span class="v">${p.lvl}</span></div></div>` : ''}
-  </section>`;
+  const date = m.d.creado ? new Date(m.d.creado).toLocaleString('es-ES', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+  const win = m.result === 'Victoria', loss = m.result === 'Derrota';
+  return `<header class="match-head">
+    <div class="mh-champs">${champIcon(m.me.campeonId, 'lg blue')}${m.rival ? champIcon(m.rival.campeonId, 'lg red') : ''}</div>
+    <div class="mh-title"><h1>${esc(DD.champName(m.me.campeonId))}${m.rival ? ` <span class="vs">vs</span> ${esc(DD.champName(m.rival.campeonId))}` : ''}</h1>
+      ${meta([esc(pos), esc(modo(m.mode)), `<span class="num">${clock(m.dur)}</span>`, esc(date)])}</div>
+    <dl class="kpis">
+      ${win || loss ? `<div><dt>Resultado</dt><dd class="res ${win ? 'win' : 'loss'}">${esc(m.result)}</dd></div>` : ''}
+      ${p ? `<div><dt>K / D / A</dt><dd>${p.k} / ${p.d} / ${p.a}</dd></div>
+      <div><dt>Súbditos</dt><dd>${p.cs}</dd></div>
+      <div><dt>Por minuto</dt><dd>${num(p.cs / Math.max(1, m.dur / 60), 1)}</dd></div>
+      <div><dt>Nivel</dt><dd>${p.lvl}</dd></div>` : ''}
+    </dl>
+  </header>`;
 }
 
-function goldChart(m, cls = '') {
+// La barra de tiempo es la curva de la partida: diferencia de oro (azul arriba, coral abajo).
+function curveSvg(m) {
+  const W = 1000, H = 58, mid = H / 2;
+  const base = `<line x1="0" y1="${mid}" x2="${W}" y2="${mid}" stroke="rgba(255,255,255,.16)" stroke-width="1" vector-effect="non-scaling-stroke"/>`;
   const S = m.gold.series;
-  if (S.length < 2) return '<p class="dim">No hay datos de oro de esta partida.</p>';
-  const W = 1000, H = 200, X0 = 20, X1 = 980, Y0 = 16, Y1 = 184, mid = (Y0 + Y1) / 2;
-  const max = Math.max(500, ...S.map(s => Math.abs(s.diff)));
-  const top = Math.ceil(max / 500) * 500;
-  const x = g => X0 + (g / Math.max(1, m.dur)) * (X1 - X0);
-  const y = v => mid - v / top * (mid - Y0);
-  const pts = S.map(s => `${x(s.g).toFixed(1)},${y(s.diff).toFixed(1)}`).join(' ');
-  const bands = [[0, 840, 'Fase de líneas'], [840, 1500, 'Medio juego'], [1500, m.dur, 'Final']]
-    .filter(b => b[0] < m.dur).map((b, i) => `<rect x="${x(b[0])}" y="${Y0}" width="${Math.max(0, x(Math.min(b[1], m.dur)) - x(b[0]))}" height="${Y1 - Y0}" fill="${i % 2 ? '#151B23' : '#18202A'}"/>
-      <text x="${x(b[0]) + 8}" y="${Y0 + 16}" fill="#9AA7B4" font-size="13">${b[2]}</text>`).join('');
-  const lastV = S[S.length - 1].diff;
-  return `<svg class="${cls}" viewBox="0 0 ${W} ${H}" style="width:100%;height:auto" role="img" aria-label="Diferencia de oro: termina en ${lastV >= 0 ? '+' : ''}${num(lastV)}">
-    ${bands}
-    <line x1="${X0}" y1="${mid}" x2="${X1}" y2="${mid}" stroke="#3A4654" stroke-dasharray="4 4"/>
-    <polyline fill="none" stroke="#38D1BF" stroke-width="2.5" stroke-linejoin="round" points="${pts}"/>
-    <line class="gold-head" x1="${X0}" y1="${Y0}" x2="${X0}" y2="${Y1}" stroke="#E6EDF3" stroke-width="1.5"/>
-    <text x="${X1 - 4}" y="${Y0 + 16}" fill="#9AA7B4" font-size="12" text-anchor="end">+${num(top)}</text>
-    <text x="${X1 - 4}" y="${Y1 - 4}" fill="#9AA7B4" font-size="12" text-anchor="end">−${num(top)}</text>
+  if (S.length < 2) return `<svg class="area" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">${base}</svg>`;
+  const max = Math.max(500, ...S.map(x => Math.abs(x.diff)));
+  const X = g => Math.min(W, Math.max(0, g / Math.max(1, m.dur) * W)), Y = v => mid - v / max * (mid - 2);
+  const pts = S.map(x => [X(x.g), Y(x.diff)]);
+  if (pts[0][0] > 0) pts.unshift([0, mid]);
+  if (pts[pts.length - 1][0] < W) pts.push([W, pts[pts.length - 1][1]]);
+  const line = pts.map(q => q[0].toFixed(1) + ',' + q[1].toFixed(1)).join(' L');
+  const area = `M0,${mid} L${line} L${W},${mid} Z`;
+  return `<svg class="area" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">
+    <defs><clipPath id="cu-up"><rect x="0" y="0" width="${W}" height="${mid}"/></clipPath><clipPath id="cu-dn"><rect x="0" y="${mid}" width="${W}" height="${mid}"/></clipPath></defs>
+    <path d="${area}" fill="rgba(94,160,255,.26)" clip-path="url(#cu-up)"/>
+    <path d="${area}" fill="rgba(255,107,107,.24)" clip-path="url(#cu-dn)"/>
+    <path d="M${line}" fill="none" stroke="#5EA0FF" stroke-width="1.6" vector-effect="non-scaling-stroke" clip-path="url(#cu-up)"/>
+    <path d="M${line}" fill="none" stroke="#FF6B6B" stroke-width="1.6" vector-effect="non-scaling-stroke" clip-path="url(#cu-dn)"/>
+    ${base}
   </svg>`;
 }
 
@@ -492,9 +493,9 @@ app.views.partida = (() => {
   function renderEvents() {
     const list = $('#ev-list', root);
     const evs = m.events.filter(e => evFilter === 'todos' || e.mine);
-    list.innerHTML = evs.length ? evs.map(e => `<button class="ev" data-ev="${e.id}">
+    list.innerHTML = evs.length ? evs.map(e => `<button class="ev" data-ev="${e.id}" title="${esc(e.kindLabel)}">
         <span class="t">${clock(e.g)}</span>
-        <span class="b"><span class="l"><span class="chip" style="background:${e.color}22;color:${e.color}">${esc(e.kindLabel)}</span><span>${esc(e.label)}</span></span>
+        <span class="b"><span class="l"><span class="dotk" style="background:${e.color}"></span><span>${esc(e.label)}</span></span>
         ${e.place ? `<span class="p">${esc(e.place)}</span>` : ''}</span></button>`).join('')
       : '<p class="dim" style="padding:8px">No hay eventos.</p>';
     root.querySelectorAll('[data-evf]').forEach(b => b.classList.toggle('on', b.dataset.evf === evFilter));
@@ -505,17 +506,17 @@ app.views.partida = (() => {
     const box = $('#notes', root);
     const sorted = m.notas.slice().sort((a, b) => a.ini - b.ini);
     box.innerHTML = (editing ? `<div class="note-editor">
-        <span class="mono" style="color:var(--accent)">${clock(editing.ini)}${editing.fin != null ? ' – ' + clock(editing.fin) : ''}</span>
+        <span class="num">${clock(editing.ini)}${editing.fin != null ? ' – ' + clock(editing.fin) : ''}</span>
         ${editing.dibujo ? `<img src="${editing.dibujo}" alt="Dibujo" style="max-width:100%;border-radius:6px">` : ''}
-        <label class="dimmer" for="note-text">Texto de la nota</label>
+        <label class="sr" for="note-text">Texto de la nota</label>
         <textarea id="note-text" placeholder="¿Qué pasó aquí? ¿Qué harías distinto?">${esc(editing.texto || '')}</textarea>
-        <div style="display:flex;gap:8px"><button class="btn primary" id="note-save">Guardar nota</button><button class="btn" id="note-cancel">Cancelar</button></div>
-      </div>` : `<div style="padding:8px 10px"><button class="btn" id="note-new" style="width:100%">+ Nota en ${clock(gNow())}</button></div>`) +
-      (sorted.length ? sorted.map(n => `<div style="padding:0 6px 6px"><button class="note" data-note="${esc(n.id)}">
-          <span class="meta"><span>${clock(n.ini)}${n.fin != null ? ' – ' + clock(n.fin) + ' · clip' : ''}${n.dibujo ? ' · dibujo' : ''}</span><span class="dimmer" data-delnote="${esc(n.id)}" role="button" tabindex="0">Borrar</span></span>
+        <div style="display:flex;gap:8px"><button class="btn primary" id="note-save">Guardar nota</button><button class="btn ghost" id="note-cancel">Cancelar</button></div>
+      </div>` : `<button class="btn note-new" id="note-new">${ico('plus', 16)}Nota en <span class="num" id="note-new-t">${clock(gNow())}</span></button>`) +
+      (sorted.length ? sorted.map(n => `<button class="note" data-note="${esc(n.id)}">
+          <span class="meta"><span class="num">${clock(n.ini)}${n.fin != null ? ' – ' + clock(n.fin) : ''}${n.fin != null ? ' <span class="dimmer">clip</span>' : ''}${n.dibujo ? ' <span class="dimmer">dibujo</span>' : ''}</span><span class="del" data-delnote="${esc(n.id)}" role="button" tabindex="0">Borrar</span></span>
           ${n.texto ? `<span>${esc(n.texto)}</span>` : ''}
           ${n.dibujo ? `<img src="${n.dibujo}" alt="Dibujo de la nota">` : ''}
-        </button></div>`).join('') : (editing ? '' : '<p class="dim" style="padding:4px 12px">Todavía no hay notas. Pausa en un momento importante y añade una, o marca un clip.</p>'));
+        </button>`).join('') : (editing ? '' : '<p class="dim" style="padding:4px 10px">Pausa en un momento importante y añade una nota, marca un clip o dibuja sobre el vídeo.</p>'));
     if (editing) {
       const ta = $('#note-text', root); ta.focus();
       $('#note-save', root).onclick = async () => {
@@ -540,7 +541,8 @@ app.views.partida = (() => {
     const marks = m.events.filter(e => e.mine && e.kind !== 'otro' && e.kind !== 'fase')
       .map(e => `<span class="mark" style="left:${(e.g / m.dur * 100).toFixed(2)}%;background:${e.color}" title="${clock(e.g)} ${esc(e.label)}"></span>`).join('');
     const clips = m.notas.filter(n => n.fin != null).map(n => `<span class="clip" style="left:${(n.ini / m.dur * 100).toFixed(2)}%;width:${((n.fin - n.ini) / m.dur * 100).toFixed(2)}%"></span>`).join('');
-    $('#scrub-marks', root).innerHTML = clips + marks;
+    $('#scrub-marks', root).innerHTML = marks;
+    $('#scrub-clips', root).innerHTML = clips;
   }
 
   function renderMap(g) {
@@ -562,11 +564,15 @@ app.views.partida = (() => {
     if (!root || !m) return;
     const g = gNow();
     const pct = Math.min(100, g / Math.max(1, m.dur) * 100);
-    $('#scrub-fill', root).style.width = pct + '%';
+    $('#scrub-future', root).style.left = pct + '%';
     $('#scrub-head', root).style.left = pct + '%';
+    $('#scrub', root).setAttribute('aria-valuenow', Math.round(g));
     $('#clock', root).textContent = clock(g);
-    const head = root.querySelector('.gold-head');
-    if (head) { const x = 20 + (g / Math.max(1, m.dur)) * 960; head.setAttribute('x1', x); head.setAttribute('x2', x); }
+    const gn = $('#goldnow', root);
+    if (gn && m.gold.series.length > 1) {
+      const v = Game.goldAt(m, g);
+      gn.innerHTML = `Oro <span class="num ${v >= 0 ? 'pos' : 'neg'}">${v >= 0 ? '+' : '−'}${num(Math.abs(v))}</span>`;
+    }
     // Evento actual (el último que ya ha pasado) resaltado en la lista.
     let cur = -1;
     for (const e of m.events) { if (e.g <= g + 0.5) cur = e.id; else break; }
@@ -576,13 +582,13 @@ app.views.partida = (() => {
       const el = root.querySelector(`[data-ev="${cur}"]`);
       if (el) el.classList.add('cur');
       const e = m.events.find(x => x.id === cur);
-      $('#badge', root).textContent = e ? `${clock(e.g)} · ${e.label}` : '';
+      $('#badge', root).innerHTML = e ? `<span class="num">${clock(e.g)}</span><span>${esc(e.label)}</span>` : '';
       $('#badge', root).classList.toggle('hidden', !e);
     }
     renderMap(g);
     if (clipEnd != null && g >= clipEnd) { video.pause(); clipEnd = null; }
-    if (!$('#note-new', root)) return;
-    $('#note-new', root).textContent = `+ Nota en ${clock(g)}`;
+    const nn = $('#note-new-t', root);
+    if (nn) nn.textContent = clock(g);
   }
 
   // Sin vídeo: si es una partida de LoL con replay, se ofrece convertirla.
@@ -593,7 +599,7 @@ app.views.partida = (() => {
     return `<div class="noplay" id="noplay"><h2>${busy ? 'Convirtiendo el replay en vídeo' : 'Esta partida todavía no tiene vídeo'}</h2>
       <p>${busy ? 'LoL abrirá el replay y el programa lo grabará siguiendo a tu campeón. Puedes seguir mirando los datos mientras tanto.' :
         esc(m.d.errorVideo || 'Ya tienes sus datos. Si LoL aún guarda el replay, puedes convertirlo en vídeo y verlo aquí con todo sincronizado.')}</p>
-      ${busy ? conv.html(id) : `<button class="btn primary" id="btn-convert">Convertir a vídeo</button>${conv.html(id)}`}</div>`;
+      ${busy ? conv.html(id) : `<button class="btn primary" id="btn-convert">${ico('film', 16)}Convertir a vídeo</button>${conv.html(id)}`}</div>`;
   }
 
   // ---- Dibujo sobre el vídeo ----
@@ -628,70 +634,75 @@ app.views.partida = (() => {
   return {
     async enter(r, carpeta) {
       root = r;
-      if (!carpeta) { root.innerHTML = '<div class="panel empty"><h2>Elige una partida</h2><p>Ve a la <a href="#/biblioteca">biblioteca</a> y abre una.</p></div>'; return; }
+      if (!carpeta) { root.innerHTML = '<div class="empty"><h2>Elige una partida</h2><p>Abre una desde <a href="#/biblioteca">Partidas</a>.</p></div>'; return; }
       root.innerHTML = '<p class="dim">Cargando la partida…</p>';
       m = await Game.load(carpeta);
       const speed = store.get('velocidad', 1);
+      const rivalName = m.rival ? DD.champName(m.rival.campeonId) : '';
       root.innerHTML = `${matchHeader(m)}
-      <div class="row">
+      <div class="watch">
         <div class="col-main">
-          <section class="panel player">
+          <div>
+          <section class="player">
             <div class="stage" id="stage">
               ${m.video ? `<video id="video" src="${esc(m.video)}" preload="auto"></video>` : noVideo()}
               <img id="overlay" class="overlay-img hidden" alt="">
               <canvas id="canvas" class="hidden" aria-label="Zona de dibujo"></canvas>
               <span id="badge" class="badge hidden"></span>
               <div id="drawbar" class="drawbar hidden">
-                <button class="btn icon" data-color="#38D1BF" title="Turquesa" aria-label="Color turquesa"><span class="dot" style="background:#38D1BF"></span></button>
-                <button class="btn icon" data-color="#FFFFFF" title="Blanco" aria-label="Color blanco"><span class="dot" style="background:#fff"></span></button>
-                <button class="btn icon" data-color="#FF5A5A" title="Rojo" aria-label="Color rojo"><span class="dot" style="background:#FF5A5A"></span></button>
-                <button class="btn" id="draw-clear">Borrar</button><button class="btn primary" id="draw-save">Guardar</button><button class="btn" id="draw-cancel">Cancelar</button>
+                <button class="btn ghost icon sm" data-color="#ECEDEF" title="Blanco"><span class="swatch" style="background:#ECEDEF"></span><span class="sr">Blanco</span></button>
+                <button class="btn ghost icon sm" data-color="#5EA0FF" title="Azul"><span class="swatch" style="background:#5EA0FF"></span><span class="sr">Azul</span></button>
+                <button class="btn ghost icon sm" data-color="#FF6B6B" title="Coral"><span class="swatch" style="background:#FF6B6B"></span><span class="sr">Coral</span></button>
+                <button class="btn ghost icon sm" data-color="#E5C060" title="Oro"><span class="swatch" style="background:#E5C060"></span><span class="sr">Oro</span></button>
+                <button class="btn ghost sm" id="draw-clear">${ico('eraser', 15)}Borrar</button><button class="btn primary sm" id="draw-save">${ico('check', 15)}Guardar</button><button class="btn ghost sm" id="draw-cancel">Cancelar</button>
               </div>
             </div>
-            <div class="controls">
-              <div class="scrub" id="scrub" aria-label="Línea de tiempo" role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="${Math.round(m.dur)}">
-                <span class="track"></span><span class="fill" id="scrub-fill"></span><span id="scrub-marks"></span><span class="head" id="scrub-head"></span>
+            <div class="curve" id="scrub" role="slider" tabindex="0" aria-label="Línea de tiempo" aria-valuemin="0" aria-valuemax="${Math.round(m.dur)}" aria-valuenow="0">
+              <div class="lane" id="scrub-marks"></div>
+              <div id="scrub-clips"></div>
+              ${curveSvg(m)}
+              <div class="future" id="scrub-future"></div>
+              <div class="head" id="scrub-head"></div>
+              <div class="hover-t hidden" id="scrub-hover"></div>
+            </div>
+            <div class="ctrl">
+              <div class="group">
+                <button class="btn ghost icon" id="btn-play" aria-label="Reproducir">${ico('play', 20)}</button>
+                <span class="clock"><b class="num" id="clock">00:00</b> / <span class="num">${clock(m.dur)}</span></span>
+                <button class="btn ghost icon" id="btn-mute" aria-label="Silenciar">${ico('volume-2', 19)}</button>
+                <input class="vol" id="vol" type="range" min="0" max="1" step="0.05" value="${store.get('volumen', 0.8)}" aria-label="Volumen">
+                <span class="goldnow" id="goldnow" title="${esc(m.gold.vsRival ? 'Tu oro menos el de ' + rivalName : 'Oro de tu equipo menos el del rival')}"></span>
               </div>
-              <div class="ctrl-row">
-                <div class="group">
-                  <button class="btn icon" id="btn-play" aria-label="Reproducir">▶</button>
-                  <span class="clock"><span id="clock">00:00</span> <span class="dimmer">/ ${clock(m.dur)}</span></span>
-                  <button class="btn icon" id="btn-mute" aria-label="Silenciar">🔊</button>
-                  <input class="vol" id="vol" type="range" min="0" max="1" step="0.05" value="${store.get('volumen', 0.8)}" aria-label="Volumen">
-                </div>
-                <div class="seg" role="group" aria-label="Velocidad">${SPEEDS.map(s => `<button data-speed="${s}" class="${s === speed ? 'on' : ''}">${String(s).replace('.', ',')}×</button>`).join('')}</div>
-                <div class="group">
-                  <button class="btn" id="btn-clip" title="Marca el inicio y luego el final de un clip">Clip</button>
-                  <button class="btn" id="btn-draw" title="Pausa y dibuja sobre el vídeo">Dibujar</button>
-                  <button class="btn" id="btn-save" title="Guardar una copia del vídeo (MP4) donde quieras">Guardar vídeo</button>
-                  ${m.d.idPartida ? '<button class="btn" id="btn-rofl" title="Guardar una copia del replay de LoL (.rofl)">Guardar replay</button>' : ''}
-                  <button class="btn icon" id="btn-full" aria-label="Pantalla completa" title="Pantalla completa">⛶</button>
-                </div>
+              <div class="seg" role="group" aria-label="Velocidad">${SPEEDS.map(s => `<button data-speed="${s}" class="${s === speed ? 'on' : ''}">${String(s).replace('.', ',')}×</button>`).join('')}</div>
+              <div class="group">
+                <button class="btn ghost icon" id="btn-clip" style="width:auto;min-width:36px;padding:0 9px" title="Marca el inicio y luego el final de un clip">${ico('scissors', 18)}<span id="clip-t" class="sr">Clip</span></button>
+                <button class="btn ghost icon" id="btn-draw" title="Pausa y dibuja sobre el vídeo">${ico('pen-line', 18)}<span class="sr">Dibujar</span></button>
+                <button class="btn ghost icon" id="btn-save" title="Guardar vídeo (MP4)">${ico('download', 18)}<span class="sr">Guardar vídeo</span></button>
+                ${m.d.idPartida ? `<button class="btn ghost icon" id="btn-rofl" title="Guardar el replay de LoL (.rofl)">${ico('file-down', 18)}<span class="sr">Guardar replay</span></button>` : ''}
+                <button class="btn ghost icon" id="btn-full" title="Pantalla completa">${ico('maximize', 18)}<span class="sr">Pantalla completa</span></button>
               </div>
             </div>
           </section>
-          <section class="panel pad">
-            <div class="section-head"><h2>Diferencia de oro ${esc(m.gold.label)}</h2><span class="dim">${m.gold.exact ? 'Oro total' : 'Valor de los objetos'} · por encima de la línea vas por delante</span></div>
-            ${goldChart(m)}
-          </section>
-          <section class="panel pad">
+          <p class="dim" style="font-size:12.5px;margin:10px 4px 0">La barra de tiempo dibuja la diferencia de oro ${m.gold.vsRival ? 'con ' + esc(rivalName) : 'entre equipos'}: por encima de la línea vas por delante. Los puntos son tus momentos clave.</p>
+          </div>
+          <section>
             <div class="section-head"><h2>Tus fases</h2><span class="dim">Haz clic para ir al final de cada fase</span></div>
             <div class="tbl-wrap"><table class="t">
               <thead><tr><th scope="col">Fase</th><th scope="col">Tiempo</th><th scope="col" class="r">Súbd./min</th><th scope="col" class="r">K / D / A</th><th scope="col" class="r">Dif. oro</th>${m.rival ? '<th scope="col" class="r">Dif. súbd.</th>' : ''}</tr></thead>
-              <tbody>${m.phases.map(p => `<tr data-g="${p.b}" style="cursor:pointer"><th scope="row">${p.name}</th><td class="mono">${clock(p.a)}–${clock(p.b)}</td><td class="r">${num(p.csMin, 1)}</td><td class="r">${p.k} / ${p.d} / ${p.as}</td>
-                <td class="r ${p.goldDiff >= 0 ? 'pos' : 'neg'}">${p.goldDiff >= 0 ? '+' : '−'}${num(Math.abs(p.goldDiff))}</td>${m.rival ? `<td class="r ${p.csDiff >= 0 ? 'pos' : 'neg'}">${p.csDiff == null ? '—' : (p.csDiff >= 0 ? '+' : '−') + Math.abs(p.csDiff)}</td>` : ''}</tr>`).join('')}</tbody>
+              <tbody>${m.phases.map(p => `<tr data-g="${p.b}"><th scope="row">${p.name}</th><td class="num">${clock(p.a)} – ${clock(p.b)}</td><td class="r num">${num(p.csMin, 1)}</td><td class="r num">${p.k} / ${p.d} / ${p.as}</td>
+                <td class="r num ${p.goldDiff >= 0 ? 'pos' : 'neg'}">${p.goldDiff >= 0 ? '+' : '−'}${num(Math.abs(p.goldDiff))}</td>${m.rival ? `<td class="r num ${p.csDiff >= 0 ? 'pos' : 'neg'}">${p.csDiff == null ? '—' : (p.csDiff >= 0 ? '+' : '−') + Math.abs(p.csDiff)}</td>` : ''}</tr>`).join('')}</tbody>
             </table></div>
           </section>
         </div>
         <aside class="col-side">
-          <section class="panel pad">
-            <div class="section-head"><h2>Mapa</h2><span class="dim">Posiciones a las <span class="mono" id="map-time">00:00</span></span></div>
+          <section>
+            <div class="section-head" style="margin-bottom:10px"><h2>Mapa</h2><span class="dim num" id="map-time">00:00</span></div>
             <div class="minimap"><img class="map" src="${esc(DD.mapImg())}" alt="Mapa de la Grieta del Invocador" onerror="this.remove()"><div id="map-champs"></div>
               ${m.hasPositions ? '' : '<span class="msg">Las posiciones las da el cliente de LoL al acabar la partida; esta vez no llegaron.</span>'}</div>
-            <div class="legend"><span><span class="dot" style="background:var(--blue)"></span>Tu equipo</span><span><span class="dot" style="background:var(--red)"></span>Rivales</span><span>Posición aproximada (el juego la da una vez por minuto)</span></div>
+            <div class="legend"><span><span class="dot" style="background:var(--ally)"></span>Tu equipo</span><span><span class="dot" style="background:var(--enemy)"></span>Rivales</span><span>Posición aproximada, una vez por minuto</span></div>
           </section>
-          <section class="panel">
-            <div class="tablist" role="tablist" aria-label="Panel">
+          <section>
+            <div class="tabs-text" role="tablist" aria-label="Panel">
               <button role="tab" data-tab="eventos">Eventos</button><button role="tab" data-tab="notas">Notas</button>
             </div>
             <div id="tab-eventos">
@@ -750,7 +761,7 @@ app.views.partida = (() => {
       video.playbackRate = speed * m.rate;
       video.volume = store.get('volumen', 0.8);
       const playBtn = $('#btn-play', root);
-      const sync = () => { playBtn.textContent = video.paused ? '▶' : '❚❚'; playBtn.setAttribute('aria-label', video.paused ? 'Reproducir' : 'Pausar'); };
+      const sync = () => { playBtn.innerHTML = ico(video.paused ? 'play' : 'pause', 20); playBtn.setAttribute('aria-label', video.paused ? 'Reproducir' : 'Pausar'); };
       video.addEventListener('play', () => { hideOverlay(); sync(); });
       video.addEventListener('pause', sync);
       video.addEventListener('timeupdate', update);
@@ -766,19 +777,27 @@ app.views.partida = (() => {
       playBtn.onclick = () => video.paused ? video.play().catch(() => { }) : video.pause();
       $('#stage', root).onclick = (e) => { if (!drawing && e.target === video) playBtn.click(); };
       $('#vol', root).oninput = (e) => { video.volume = +e.target.value; video.muted = false; store.set('volumen', video.volume); };
-      $('#btn-mute', root).onclick = () => { video.muted = !video.muted; $('#btn-mute', root).textContent = video.muted ? '🔇' : '🔊'; };
+      $('#btn-mute', root).onclick = () => { video.muted = !video.muted; $('#btn-mute', root).innerHTML = ico(video.muted ? 'volume-x' : 'volume-2', 19); };
       root.querySelectorAll('[data-speed]').forEach(b => b.onclick = () => {
         video.playbackRate = +b.dataset.speed * m.rate; store.set('velocidad', +b.dataset.speed);
         root.querySelectorAll('[data-speed]').forEach(x => x.classList.toggle('on', x === b));
       });
       $('#btn-full', root).onclick = () => { const s = $('#stage', root); document.fullscreenElement ? document.exitFullscreen() : s.requestFullscreen().catch(() => { }); };
+      document.onfullscreenchange = () => { const b = $('#btn-full', root); if (b) b.innerHTML = ico(document.fullscreenElement ? 'minimize' : 'maximize', 18) + '<span class="sr">Pantalla completa</span>'; };
 
       // Barra de tiempo: clic o arrastrar.
       const scrub = $('#scrub', root);
       const toG = (ev) => { const b = scrub.getBoundingClientRect(); return Math.min(1, Math.max(0, (ev.clientX - b.left) / b.width)) * m.dur; };
       let dragging = false;
       scrub.onpointerdown = (ev) => { dragging = true; scrub.setPointerCapture(ev.pointerId); seekG(toG(ev)); };
-      scrub.onpointermove = (ev) => { if (dragging) seekG(toG(ev)); };
+      const hover = $('#scrub-hover', root);
+      scrub.onpointermove = (ev) => {
+        if (dragging) seekG(toG(ev));
+        const b = scrub.getBoundingClientRect();
+        hover.style.left = Math.min(b.width - 24, Math.max(24, ev.clientX - b.left)) + 'px';
+        hover.textContent = clock(toG(ev)); hover.classList.remove('hidden');
+      };
+      scrub.onpointerleave = () => hover.classList.add('hidden');
       scrub.onpointerup = () => { dragging = false; };
       scrub.onkeydown = (ev) => {
         if (ev.key === 'ArrowLeft') { seekG(gNow() - 5); ev.preventDefault(); }
@@ -787,11 +806,11 @@ app.views.partida = (() => {
 
       $('#btn-clip', root).onclick = () => {
         const b = $('#btn-clip', root);
-        if (clipIn == null) { clipIn = Math.round(gNow()); b.textContent = `Fin del clip (desde ${clock(clipIn)})`; b.classList.add('on'); }
+        if (clipIn == null) { clipIn = Math.round(gNow()); const t = $('#clip-t', root); t.textContent = `Terminar clip (${clock(clipIn)})`; t.classList.remove('sr'); b.classList.add('on'); }
         else {
           const end = Math.round(gNow());
           const ini = Math.min(clipIn, end), fin = Math.max(clipIn, end);
-          clipIn = null; b.textContent = 'Clip'; b.classList.remove('on');
+          clipIn = null; const t = $('#clip-t', root); t.textContent = 'Clip'; t.classList.add('sr'); b.classList.remove('on');
           if (fin - ini < 1) return;
           video.pause(); openTab('notas'); renderNotes({ id: 'n' + Date.now(), ini, fin, texto: '' });
         }
@@ -840,16 +859,16 @@ app.views.estadisticas = (() => {
     const vision = st.visionScore ?? eog.VISION_SCORE ?? (s ? s.w : null);
     return `<tr class="${p.yo ? 'me' : ''}">
       <th scope="row"><span class="player-cell">${champIcon(p.campeonId)}
-        <span style="display:flex;flex-direction:column;gap:2px">${(p.hechizos || []).filter(Boolean).map(h => icon(DD.spellImg(h), DD.spellName(h), 'sm')).join('')}</span>
+        <span class="sp">${(p.hechizos || []).filter(Boolean).map(h => icon(DD.spellImg(h), DD.spellName(h), 'sm')).join('')}</span>
         ${p.runaClave ? icon(DD.runeImg(p.runaClave), DD.runeName(p.runaClave), 'sm round') : ''}
-        <span class="names"><span>${esc(DD.champName(p.campeonId))}${p.yo ? ' · tú' : ''}</span><small>${esc(p.riotId || p.nombre || '')}</small></span></span></th>
-      <td class="r">${s ? s.lvl : '—'}</td>
-      <td class="r">${s ? `${s.k} / ${s.d} / ${s.a}` : '—'}</td>
-      <td class="r">${s ? s.cs : '—'}</td>
+        <span class="names"><span>${esc(DD.champName(p.campeonId))}${p.yo ? ' <span class="dim">(tú)</span>' : ''}</span><small>${esc(p.riotId || p.nombre || '')}</small></span></span></th>
+      <td class="r num">${s ? s.lvl : '—'}</td>
+      <td class="r num">${s ? `${s.k} / ${s.d} / ${s.a}` : '—'}</td>
+      <td class="r num">${s ? s.cs : '—'}</td>
       <td><span class="items">${items.map(id => itemIcon(id)).join('')}</span></td>
-      <td class="r">${dmg != null ? kfmt(dmg) : '—'}</td>
-      <td class="r">${gold != null ? kfmt(gold) : '—'}</td>
-      <td class="r">${vision != null ? num(vision) : '—'}</td>
+      <td class="r num">${dmg != null ? kfmt(dmg) : '—'}</td>
+      <td class="r num">${gold != null ? kfmt(gold) : '—'}</td>
+      <td class="r num">${vision != null ? num(vision) : '—'}</td>
     </tr>`;
   }
   function finalItems(m, p) {
@@ -864,7 +883,7 @@ app.views.estadisticas = (() => {
   }
   function table(m, team, title, color, last) {
     const ps = m.players.filter(p => p.equipo === team);
-    return `<h3 style="color:${color};margin:6px 0 8px">${title}</h3>
+    return `<div class="team-h"><span class="dotk" style="background:${color}"></span>${title}</div>
       <div class="tbl-wrap"><table class="t"><thead><tr><th scope="col" style="width:30%">Campeón</th><th scope="col" class="r">Nivel</th><th scope="col" class="r">K / D / A</th><th scope="col" class="r">Súbditos</th><th scope="col">Objetos</th><th scope="col" class="r">Daño</th><th scope="col" class="r">Oro</th><th scope="col" class="r">Visión</th></tr></thead>
       <tbody>${ps.map(p => playerRow(m, p, last)).join('')}</tbody></table></div>`;
   }
@@ -901,7 +920,7 @@ app.views.estadisticas = (() => {
 
   return {
     async enter(root, carpeta) {
-      if (!carpeta) { root.innerHTML = '<div class="panel empty"><h2>Elige una partida</h2><p>Ve a la <a href="#/biblioteca">biblioteca</a> y abre una.</p></div>'; return; }
+      if (!carpeta) { root.innerHTML = '<div class="empty"><h2>Elige una partida</h2><p>Abre una desde <a href="#/biblioteca">Partidas</a>.</p></div>'; return; }
       root.innerHTML = '<p class="dim">Cargando…</p>';
       const m = await Game.load(carpeta);
       const last = Game.snapAt(m, m.dur);
@@ -919,31 +938,35 @@ app.views.estadisticas = (() => {
       const buys = purchases(m);
       const exactGold = m.gold.exact && m.gold.series.length > 1;
 
+      const res = m.result === 'Victoria' ? ' <span class="res win">Victoria</span>' : m.result === 'Derrota' ? ' <span class="res loss">Derrota</span>' : '';
+      const resR = m.result === 'Victoria' ? ' <span class="res loss">Derrota</span>' : m.result === 'Derrota' ? ' <span class="res win">Victoria</span>' : '';
+      const lastG = exactGold ? m.gold.series[m.gold.series.length - 1] : null;
       root.innerHTML = `${matchHeader(m)}
-        <div class="stat-cards">
-          <div class="panel stat"><span class="k">Daño a campeones</span><span class="v">${dmg != null ? num(dmg) : '—'}</span><span class="s">${dmg != null ? num(dmg / mins) + ' por minuto' : 'Llega del cliente al acabar'}</span></div>
-          <div class="panel stat"><span class="k">Oro</span><span class="v">${gold != null ? num(gold) : '—'}</span><span class="s">${gold != null ? num(gold / mins) + ' por minuto' : 'Llega del cliente al acabar'}</span></div>
-          <div class="panel stat"><span class="k">Participación en asesinatos</span><span class="v">${me && teamKills ? num((me.k + me.a) / teamKills * 100) + ' %' : '—'}</span><span class="s">${me ? `${me.k + me.a} de ${teamKills}` : ''}</span></div>
-          <div class="panel stat"><span class="k">Visión</span><span class="v">${vision != null ? num(vision, 0) : '—'}</span><span class="s">${vision != null ? num(vision / mins, 1) + ' por minuto' : ''}</span></div>
-          <div class="panel stat"><span class="k">Súbditos</span><span class="v">${me ? me.cs : '—'}</span><span class="s">${me ? num(me.cs / mins, 1) + ' por minuto' : ''}</span></div>
+        <div class="stat-strip">
+          <div class="stat"><span class="v">${dmg != null ? num(dmg) : '—'}</span><span class="k">Daño a campeones</span><span class="s">${dmg != null ? num(dmg / mins) + ' por minuto' : 'Llega del cliente al acabar'}</span></div>
+          <div class="stat"><span class="v">${gold != null ? num(gold) : '—'}</span><span class="k">Oro</span><span class="s">${gold != null ? num(gold / mins) + ' por minuto' : 'Llega del cliente al acabar'}</span></div>
+          <div class="stat"><span class="v">${me && teamKills ? num((me.k + me.a) / teamKills * 100) + ' %' : '—'}</span><span class="k">Participación en asesinatos</span><span class="s">${me ? `${me.k + me.a} de ${teamKills}` : ''}</span></div>
+          <div class="stat"><span class="v">${vision != null ? num(vision, 0) : '—'}</span><span class="k">Visión</span><span class="s">${vision != null ? num(vision / mins, 1) + ' por minuto' : ''}</span></div>
+          <div class="stat"><span class="v">${me ? me.cs : '—'}</span><span class="k">Súbditos</span><span class="s">${me ? num(me.cs / mins, 1) + ' por minuto' : ''}</span></div>
         </div>
-        <div class="row">
+        <div class="watch">
           <div class="col-main">
-            ${exactGold ? `<section class="panel pad"><div class="section-head"><h2>Oro de cada equipo</h2><span class="dim">Tu equipo ${kfmt(m.gold.series[m.gold.series.length - 1].a)} · Rivales ${kfmt(m.gold.series[m.gold.series.length - 1].b)}</span></div>${teamGoldChart(m)}</section>` : ''}
-            <section class="panel pad">
-              <h2 style="margin-bottom:6px">Marcador</h2>
-              ${table(m, m.myTeam, 'Tu equipo' + (m.result ? ' · ' + m.result : ''), 'var(--blue)', last)}
-              ${table(m, m.myTeam === 'ORDER' ? 'CHAOS' : 'ORDER', 'Rivales', 'var(--red)', last)}
+            ${exactGold ? `<section><div class="section-head"><h2>Oro de cada equipo</h2>
+              <span class="legend" style="margin:0"><span><span class="dot" style="background:var(--ally)"></span>Tu equipo <span class="num">${kfmt(lastG.a)}</span></span><span><span class="dot" style="background:var(--enemy)"></span>Rivales <span class="num">${kfmt(lastG.b)}</span></span></span></div>${teamGoldChart(m)}</section>` : ''}
+            <section>
+              <h2 style="margin-bottom:14px">Marcador</h2>
+              ${table(m, m.myTeam, 'Tu equipo' + res, 'var(--ally)', last)}
+              ${table(m, m.myTeam === 'ORDER' ? 'CHAOS' : 'ORDER', 'Rivales' + resR, 'var(--enemy)', last)}
             </section>
           </div>
           <aside class="col-side">
-            ${dmgAll.length ? `<section class="panel pad"><h2 style="margin-bottom:12px">Daño a campeones</h2><div class="bars">${dmgAll.sort((a, b) => b.v - a.v).map(x => `
-              <div class="bar"><span class="n">${esc(DD.champName(x.p.campeonId))}${x.p.yo ? ' (tú)' : ''}</span><span class="track"><span style="width:${(x.v / maxDmg * 100).toFixed(1)}%;background:${x.p.equipo === m.myTeam ? 'var(--blue)' : 'var(--red)'}"></span></span><span class="v">${kfmt(x.v)}</span></div>`).join('')}</div></section>` : ''}
-            <section class="panel pad"><h2 style="margin-bottom:12px">Orden de habilidades</h2>
-              ${order.length ? `<div class="skills">${order.map((k, i) => `<span class="skill">${i + 1}${abil && abil[k] ? `<img class="ico" src="${esc(abil[k].img)}" alt="${'QWER'[k]}: ${esc(abil[k].name)}" title="${'QWER'[k]}: ${esc(abil[k].name)}" style="box-shadow:0 0 0 2px ${['#38D1BF', '#5B9BFF', '#E9B949', '#E6EDF3'][k]}">` : `<b class="k-${'qwer'[k]}">${'QWER'[k]}</b>`}</span>`).join('')}</div>` : '<p class="dim">Sin datos.</p>'}
+            ${dmgAll.length ? `<section><h2 style="margin-bottom:14px">Daño a campeones</h2><div class="bars">${dmgAll.sort((a, b) => b.v - a.v).map(x => `
+              <div class="bar"><span class="n">${esc(DD.champName(x.p.campeonId))}${x.p.yo ? ' (tú)' : ''}</span><span class="track"><span style="width:${(x.v / maxDmg * 100).toFixed(1)}%;background:${x.p.equipo === m.myTeam ? 'var(--ally)' : 'var(--enemy)'}"></span></span><span class="v">${kfmt(x.v)}</span></div>`).join('')}</div></section>` : ''}
+            <section><h2 style="margin-bottom:14px">Orden de habilidades</h2>
+              ${order.length ? `<div class="skills">${order.map((k, i) => `<span class="skill">${abil && abil[k] ? `<img class="ico" src="${esc(abil[k].img)}" alt="${'QWER'[k]}: ${esc(abil[k].name)}" title="${'QWER'[k]}: ${esc(abil[k].name)}">` : `<b>${'QWER'[k]}</b>`}<span>${i + 1}</span></span>`).join('')}</div>` : '<p class="dim">Sin datos.</p>'}
             </section>
-            <section class="panel pad"><h2 style="margin-bottom:12px">Objetos comprados</h2>
-              ${buys.length ? `<div class="buys">${buys.map(b => `<div class="buy">${itemIcon(b.id, '')}<span class="n">${esc(DD.itemName(b.id))}</span><span class="mono dim">${clock(b.g)}</span></div>`).join('')}</div>` : '<p class="dim">Sin datos.</p>'}
+            <section><h2 style="margin-bottom:14px">Objetos comprados</h2>
+              ${buys.length ? `<div class="buys">${buys.map(b => `<div class="buy">${itemIcon(b.id, '')}<span class="n">${esc(DD.itemName(b.id))}</span><span class="num">${clock(b.g)}</span></div>`).join('')}</div>` : '<p class="dim">Sin datos.</p>'}
             </section>
           </aside>
         </div>`;
@@ -952,13 +975,14 @@ app.views.estadisticas = (() => {
 
   function teamGoldChart(m) {
     const S = m.gold.series;
-    const W = 1000, H = 200, X0 = 20, X1 = 980, Y0 = 14, Y1 = 180;
+    const W = 1000, H = 210, X0 = 0, X1 = 1000, Y0 = 10, Y1 = 186;
     const top = Math.max(1, ...S.map(s => Math.max(s.a, s.b)));
     const x = g => X0 + g / Math.max(1, m.dur) * (X1 - X0);
     const y = v => Y1 - v / top * (Y1 - Y0);
-    const line = (k, c) => `<polyline fill="none" stroke="${c}" stroke-width="2.5" stroke-linejoin="round" points="${S.map(s => `${x(s.g).toFixed(1)},${y(s[k]).toFixed(1)}`).join(' ')}"/>`;
-    return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto" role="img" aria-label="Oro de cada equipo a lo largo de la partida">
-      <line x1="${X0}" y1="${Y1}" x2="${X1}" y2="${Y1}" stroke="#2E3946"/>${line('b', '#FF8A4C')}${line('a', '#5B9BFF')}
-      <text x="${X0}" y="${H - 4}" fill="#7D8A97" font-size="12">0:00</text><text x="${X1}" y="${H - 4}" fill="#7D8A97" font-size="12" text-anchor="end">${clock(m.dur)}</text></svg>`;
+    const line = (k, c) => `<polyline fill="none" stroke="${c}" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke" points="${S.map(s => `${x(s.g).toFixed(1)},${y(s[k]).toFixed(1)}`).join(' ')}"/>`;
+    const grid = [0.25, 0.5, 0.75, 1].map(f => `<line x1="${X0}" y1="${y(top * f)}" x2="${X1}" y2="${y(top * f)}" stroke="rgba(255,255,255,.06)"/>`).join('');
+    return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block" role="img" aria-label="Oro de cada equipo a lo largo de la partida">
+      ${grid}<line x1="${X0}" y1="${Y1}" x2="${X1}" y2="${Y1}" stroke="rgba(255,255,255,.14)"/>${line('b', '#FF6B6B')}${line('a', '#5EA0FF')}
+      <text x="${X0}" y="${H - 2}" fill="#8E909A" font-size="12" font-family="Archivo, sans-serif">0:00</text><text x="${X1}" y="${H - 2}" fill="#8E909A" font-size="12" text-anchor="end" font-family="Archivo, sans-serif">${clock(m.dur)}</text></svg>`;
   }
 })();
