@@ -70,21 +70,30 @@ namespace RevisorLoL
                 });
             }
 
+            // Sin dispositivo de sonido (o con alguno roto) se graba igual, solo que sin sonido.
             var audio = new List<AudioSourceBase>();
             if (s.GrabarSonido)
             {
-                if (s.SoloSonidoDelJuego && game != null)
-                    audio.Add(new ProcessAudioSource(game.Id));
-                else
+                try
                 {
-                    var loopback = LoopbackAudioSource.Default;
-                    if (loopback != null) audio.Add(loopback);
+                    if (s.SoloSonidoDelJuego && game != null)
+                        audio.Add(new ProcessAudioSource(game.Id));
+                    else
+                    {
+                        var loopback = LoopbackAudioSource.Default;
+                        if (loopback != null) audio.Add(loopback);
+                    }
                 }
+                catch (Exception ex) { Log.Error("No se encontró la salida de sonido: se graba sin sonido", ex); }
             }
             if (s.GrabarMicrofono)
             {
-                var mic = CaptureAudioSource.Default;
-                if (mic != null) audio.Add(mic);
+                try
+                {
+                    var mic = CaptureAudioSource.Default;
+                    if (mic != null) audio.Add(mic);
+                }
+                catch (Exception ex) { Log.Error("No se encontró el micrófono", ex); }
             }
 
             var output = new OutputOptions { RecorderMode = RecorderMode.Video, Stretch = StretchMode.Uniform };
