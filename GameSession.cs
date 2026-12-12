@@ -136,7 +136,9 @@ namespace RevisorLoL
             double v = _recording ? _recorder.VideoSeconds : _sessionClock.Elapsed.TotalSeconds;
 
             // Pares (segundo de vídeo, segundo de partida) para sincronizar el vídeo con el reloj del juego.
-            if (g - _lastSyncG >= 5 || _sync.Count == 0)
+            // Mientras el grabador arranca (aún sin vídeo) no se apuntan.
+            bool videoRunning = !_recording || _recorder.VideoSeconds > 0;
+            if (videoRunning && (g - _lastSyncG >= 5 || _sync.Count == 0))
             {
                 _sync.Add(new[] { Math.Round(v, 2), Math.Round(g, 2) });
                 _lastSyncG = g;
