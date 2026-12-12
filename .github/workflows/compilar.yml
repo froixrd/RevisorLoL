@@ -55,8 +55,9 @@ jobs:
           $video = "$env:RUNNER_TEMP/prueba.mp4"
           $p = Start-Process $exe -ArgumentList "--probar-grabador", "`"$video`"" -PassThru -Wait
           $size = if (Test-Path $video) { (Get-Item $video).Length } else { 0 }
-          Write-Output "Prueba del grabador: código $($p.ExitCode), vídeo de $size bytes"
-          if (Test-Path $log) { Get-Content $log }
+          $msg = "Prueba del grabador: código $($p.ExitCode), vídeo de $size bytes"
+          if (Test-Path $log) { $msg += " | " + ((Get-Content $log -Raw) -replace "`r?`n", " ") }
+          Write-Output "::notice title=Grabador::$msg"
 
           # 2) La ventana: abrirla 12 segundos.
           Remove-Item $log -Force -ErrorAction SilentlyContinue
@@ -66,8 +67,9 @@ jobs:
           $alive = -not $p.HasExited
           $title = if ($alive) { $p.MainWindowTitle } else { '' }
           if ($alive) { Stop-Process -Id $p.Id -Force }
-          Write-Output "Ventana: abierta=$alive título='$title'"
-          if (Test-Path $log) { Get-Content $log }
+          $msg = "Ventana: abierta=$alive título='$title'"
+          if (Test-Path $log) { $msg += " | " + ((Get-Content $log -Raw) -replace "`r?`n", " ") }
+          Write-Output "::notice title=Ventana::$msg"
           if (-not $alive) { Write-Error "El programa se cerró solo al arrancar"; exit 1 }
 
       - name: Comprimir
