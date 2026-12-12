@@ -21,7 +21,142 @@ const Game = (() => {
     return m;
   }
 
+  // ---- Partidas traídas del historial del cliente (sin grabar): se reconstruye todo con la línea de tiempo ----
+  const POS_OF = (p) => {
+    const lane = (p.timeline || {}).lane || '', role = (p.timeline || {}).role || '';
+    if (lane === 'TOP') return 'TOP';
+    if (lane === 'JUNGLE' || p.spell1Id === 11 || p.spell2Id === 11) return 'JUNGLE';
+    if (lane === 'MIDDLE' || lane === 'MID') return 'MIDDLE';
+    if (lane === 'BOTTOM' || lane === 'BOT') return /SUPPORT/.test(role) ? 'UTILITY' : 'BOTTOM';
+    return '';
+  };
+  const DRAGON_TYPE = { FIRE_DRAGON: 'Fire', WATER_DRAGON: 'Water', EARTH_DRAGON: 'Earth', AIR_DRAGON: 'Air', HEXTECH_DRAGON: 'Hextech', CHEMTECH_DRAGON: 'Chemtech', ELDER_DRAGON: 'Elder' };
+  const MONSTER = { BARON_NASHOR: 'BaronKill', RIFTHERALD: 'HeraldKill', HORDE: 'HordeKill', ATAKHAN: 'AtakhanKill' };
+  const LANE = { TOP_LANE: 'L', MID_LANE: 'C', BOT_LANE: 'R' };
+
+  function fromClient(d, partida, linea) {
+    const ids = {};
+    for (const x of partida.participantIdentities || []) ids[x.participantId] = x.player || {};
+    const parts = (partida.participants || []).slice().sort((a, b) => a.participantId - b.participantId);
+    const players = parts.map(p => {
+      const who = ids[p.participantId] || {};
+      const st = p.stats || {};
+      const nombre = who.gameName || who.summonerName || ('Jugador ' + p.participantId);
+      return {
+        pid: p.participantId, nombre, riotId: who.gameName ? `${who.gameName}#${who.tagLine || ''}` : nombre, invocador: who.summonerName || '',
+        campeonId: DD.champIdFromKey(p.championId) || String(p.championId), equipo: p.teamId === 200 ? 'CHAOS' : 'ORDER',
+        posicion: POS_OF(p), yo: !!(d.yoPuuid && who.puuid === d.yoPuuid), bot: false,
+        hechizos: [p.spell1Id, p.spell2Id], runaClave: st.perk0, runaPrincipal: st.perkPrimaryStyle, runaSecundaria: st.perkSubStyle
+      };
+    });
+    if (!players.some(p => p.yo)) {
+      const guess = players.find(p => d.campeonId && String(p.campeonId).toLowerCase() === String(d.campeonId).toLowerCase());
+      if (guess) guess.yo = true;
+    }
+    const idx = {}; players.forEach((p, i) => idx[p.pid] = i);
+    const nameOf = (pid) => idx[pid] != null ? players[idx[pid]].nombre : null;
+    const teamName = (teamId) => { const p = players.find(x => x.equipo === (teamId === 200 ? 'CHAOS' : 'ORDER')); return p ? p.nombre : null; };
+    const me = players.findIndex(p => p.yo);
+    const dur = partida.gameDuration || d.duracion || 0;
+
+    // Recorre los eventos en orden: KDA, objetos y habilidades de cada uno, y los eventos de la partida.
+    const frames = ((linea && linea.frames) || []).slice().sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
+    const kda = players.map(() => ({ k: 0, d: 0, a: 0 }));
+    const bags = players.map(() => []);
+    const hab = [0, 0, 0, 0];
+    const eventos = [{ EventName: 'GameStart', EventTime: 0 }];
+    if (dur > 70) eventos.push({ EventName: 'MinionsSpawning', EventTime: 65 });
+    const buys = [], skills = [];
+    let firstBlood = false;
+    const snaps = [];
+    const snapshot = (f) => {
+      const g = (f.timestamp || 0) / 1000;
+      const pf = f.participantFrames || {};
+      snaps.push({
+        g, yo: { lvl: me >= 0 && pf[players[me].pid] ? pf[players[me].pid].level : 0, hab: hab.slice() },
+        p: players.map((p, i) => {
+          const x = pf[p.pid] || {};
+          return { k: kda[i].k, d: kda[i].d, a: kda[i].a, cs: (x.minionsKilled || 0) + (x.jungleMinionsKilled || 0), w: 0, lvl: x.level || 0, it: bags[i].slice(0, 7), m: false };
+        })
+      });
+    };
+    const remove = (i, id) => { const b = bags[i]; const k = b.indexOf(id); if (k >= 0) b.splice(k, 1); };
+    for (const f of frames) {
+      for (const e of (f.events || []).slice().sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0))) {
+        const g = (e.timestamp || 0) / 1000;
+        const i = idx[e.participantId];
+        switch (e.type) {
+          case 'CHAMPION_KILL': {
+            const vi = idx[e.victimId], ki = idx[e.killerId];
+            if (vi != null) kda[vi].d++;
+            if (ki != null) kda[ki].k++;
+            for (const a of e.assistingParticipantIds || []) if (idx[a] != null) kda[idx[a]].a++;
+            eventos.push({
+              EventName: 'ChampionKill', EventTime: g, VictimName: nameOf(e.victimId),
+              KillerName: nameOf(e.killerId) || 'Minion', Assisters: (e.assistingParticipantIds || []).map(nameOf).filter(Boolean)
+            });
+            if (!firstBlood && ki != null) { firstBlood = true; eventos.push({ EventName: 'FirstBlood', EventTime: g, Recipient: nameOf(e.killerId) }); }
+            break;
+          }
+          case 'CHAMPION_SPECIAL_KILL':
+            if (e.killType === 'KILL_MULTI' && e.multiKillLength >= 2) eventos.push({ EventName: 'Multikill', EventTime: g, KillerName: nameOf(e.killerId), KillStreak: e.multiKillLength });
+            if (e.killType === 'KILL_ACE') eventos.push({ EventName: 'Ace', EventTime: g, Acer: nameOf(e.killerId) });
+            break;
+          case 'ELITE_MONSTER_KILL': {
+            const killer = nameOf(e.killerId) || teamName(e.killerTeamId);
+            if (e.monsterType === 'DRAGON') eventos.push({ EventName: 'DragonKill', EventTime: g, KillerName: killer, DragonType: DRAGON_TYPE[e.monsterSubType] || '' });
+            else if (MONSTER[e.monsterType]) eventos.push({ EventName: MONSTER[e.monsterType], EventTime: g, KillerName: killer });
+            break;
+          }
+          case 'BUILDING_KILL': {
+            const t = e.teamId === 200 ? 2 : 1, l = LANE[e.laneType] || 'C';
+            if (e.buildingType === 'TOWER_BUILDING') eventos.push({ EventName: 'TurretKilled', EventTime: g, TurretKilled: `Turret_T${t}_${l}_${e.towerType || ''}` });
+            else if (e.buildingType === 'INHIBITOR_BUILDING') eventos.push({ EventName: 'InhibKilled', EventTime: g, InhibKilled: `Barracks_T${t}_${l}1` });
+            break;
+          }
+          case 'ITEM_PURCHASED':
+            if (i != null) { bags[i].push(e.itemId); if (i === me && DD.itemGold(e.itemId) >= 900) buys.push({ id: e.itemId, g }); }
+            break;
+          case 'ITEM_SOLD': case 'ITEM_DESTROYED':
+            if (i != null) remove(i, e.itemId);
+            break;
+          case 'ITEM_UNDO':
+            if (i != null) {
+              if (e.beforeId) { remove(i, e.beforeId); if (i === me) { const k = buys.map(b => b.id).lastIndexOf(e.beforeId); if (k >= 0) buys.splice(k, 1); } }
+              if (e.afterId) bags[i].push(e.afterId);
+            }
+            break;
+          case 'SKILL_LEVEL_UP':
+            if (i === me && e.levelUpType !== 'EVOLVE' && e.skillSlot >= 1 && e.skillSlot <= 4) { hab[e.skillSlot - 1]++; skills.push(e.skillSlot - 1); }
+            break;
+        }
+      }
+      snapshot(f);
+    }
+    // Último momento: el resultado oficial de cada jugador (KDA, súbditos y objetos finales).
+    snaps.push({
+      g: Math.max(dur, snaps.length ? snaps[snaps.length - 1].g : 0), yo: { lvl: me >= 0 ? (parts[me].stats || {}).champLevel : 0, hab: hab.slice() },
+      p: parts.map(p => {
+        const st = p.stats || {};
+        return {
+          k: st.kills || 0, d: st.deaths || 0, a: st.assists || 0, cs: (st.totalMinionsKilled || 0) + (st.neutralMinionsKilled || 0), w: st.visionScore || 0,
+          lvl: st.champLevel || 0, it: [st.item0, st.item1, st.item2, st.item3, st.item4, st.item5, st.item6].map(x => x || 0), m: false
+        };
+      })
+    });
+    const win = me >= 0 ? !!(parts[me].stats || {}).win : null;
+    eventos.push({ EventName: 'GameEnd', EventTime: dur, Result: win == null ? '' : win ? 'Win' : 'Lose' });
+    eventos.sort((a, b) => a.EventTime - b.EventTime);
+    return { players, snaps, eventos, buys, skills, dur };
+  }
+
   function build(carpeta, d, notas, fin, partida, linea) {
+    let client = null;
+    if ((!d.jugadores || !d.jugadores.length) && partida && Array.isArray(partida.participants)) {
+      client = fromClient(d, partida, linea);
+      d = Object.assign({}, d, { jugadores: client.players, instantaneas: client.snaps, eventos: client.eventos, duracion: client.dur });
+      if (!d.resultado) { const w = client.eventos[client.eventos.length - 1].Result; d.resultado = w === 'Win' ? 'Victoria' : w === 'Lose' ? 'Derrota' : null; }
+    }
     const players = (d.jugadores || []).map((p, i) => Object.assign({ i }, p));
     const me = players.find(p => p.yo) || players[0] || { equipo: 'ORDER', campeonId: d.campeonId };
     const myTeam = me.equipo || 'ORDER';
@@ -32,7 +167,9 @@ const Game = (() => {
     const m = {
       carpeta, d, players, me, myTeam, rival, snaps, dur, sync, notas,
       video: d.video ? `https://videos.revisor/${encodeURIComponent(carpeta)}/${d.video}` : null,
-      result: d.resultado, mode: d.modo
+      result: d.resultado, mode: d.modo,
+      rate: 1 / (d.velocidadGrabacion || 1),   // vídeos de replays grabados a 2×: se ven a velocidad real
+      buys: client ? client.buys : null, skills: client ? client.skills : null, fromClient: !!client
     };
 
     // Cliente de LoL: participantId -> jugador (por campeón, que no se repite en una partida).
@@ -41,7 +178,8 @@ const Game = (() => {
     const parts = (partida && (partida.participants || partida.participantIdentities)) ? partida.participants || [] : [];
     for (const p of parts) {
       const cid = DD.champIdFromKey(p.championId);
-      const pl = players.find(x => sameChamp(x.campeonId, cid) || sameChamp(DD.champName(x.campeonId), DD.champName(cid)));
+      const pl = players.find(x => x.pid === p.participantId) ||
+        players.find(x => x.pid == null && (sameChamp(x.campeonId, cid) || sameChamp(DD.champName(x.campeonId), DD.champName(cid))));
       if (pl) { m.byPid[p.participantId] = pl.i; pl.lcu = p.stats || {}; }
     }
     if (!parts.length && fin && Array.isArray(fin.teams)) {
@@ -332,7 +470,7 @@ function goldChart(m, cls = '') {
 //  Vista "Ver partida": vídeo + eventos + mapa + notas
 // ======================================================================
 app.views.partida = (() => {
-  let m = null, root = null, video = null, timer = null, keyHandler = null;
+  let m = null, root = null, video = null, timer = null, keyHandler = null, unsub = null;
   let tab = 'eventos', evFilter = store.get('evFiltro', 'mias'), clipIn = null, clipEnd = null, drawing = null, curEvent = -1;
   const SPEEDS = [0.25, 0.5, 1, 2, 5];
 
@@ -447,6 +585,17 @@ app.views.partida = (() => {
     $('#note-new', root).textContent = `+ Nota en ${clock(g)}`;
   }
 
+  // Sin vídeo: si es una partida de LoL con replay, se ofrece convertirla.
+  function noVideo() {
+    const id = m.d.idPartida;
+    if (!id) return `<div class="noplay"><h2>Esta partida no tiene vídeo</h2><p>${esc(m.d.errorVideo || 'No se grabó el vídeo, pero sí los datos de la partida.')}</p></div>`;
+    const busy = conv.active(id);
+    return `<div class="noplay" id="noplay"><h2>${busy ? 'Convirtiendo el replay en vídeo' : 'Esta partida todavía no tiene vídeo'}</h2>
+      <p>${busy ? 'LoL abrirá el replay y el programa lo grabará siguiendo a tu campeón. Puedes seguir mirando los datos mientras tanto.' :
+        esc(m.d.errorVideo || 'Ya tienes sus datos. Si LoL aún guarda el replay, puedes convertirlo en vídeo y verlo aquí con todo sincronizado.')}</p>
+      ${busy ? conv.html(id) : `<button class="btn primary" id="btn-convert">Convertir a vídeo</button>${conv.html(id)}`}</div>`;
+  }
+
   // ---- Dibujo sobre el vídeo ----
   function hideOverlay() { const o = $('#overlay', root); if (o) o.classList.add('hidden'); }
   function startDrawing() {
@@ -488,8 +637,7 @@ app.views.partida = (() => {
         <div class="col-main">
           <section class="panel player">
             <div class="stage" id="stage">
-              ${m.video ? `<video id="video" src="${esc(m.video)}" preload="auto"></video>` :
-          `<div class="noplay"><h2>Esta partida no tiene vídeo</h2><p>${esc(m.d.errorVideo || 'No se grabó el vídeo, pero sí los datos de la partida.')}</p></div>`}
+              ${m.video ? `<video id="video" src="${esc(m.video)}" preload="auto"></video>` : noVideo()}
               <img id="overlay" class="overlay-img hidden" alt="">
               <canvas id="canvas" class="hidden" aria-label="Zona de dibujo"></canvas>
               <span id="badge" class="badge hidden"></span>
@@ -515,6 +663,8 @@ app.views.partida = (() => {
                 <div class="group">
                   <button class="btn" id="btn-clip" title="Marca el inicio y luego el final de un clip">Clip</button>
                   <button class="btn" id="btn-draw" title="Pausa y dibuja sobre el vídeo">Dibujar</button>
+                  <button class="btn" id="btn-save" title="Guardar una copia del vídeo (MP4) donde quieras">Guardar vídeo</button>
+                  ${m.d.idPartida ? '<button class="btn" id="btn-rofl" title="Guardar una copia del replay de LoL (.rofl)">Guardar replay</button>' : ''}
                   <button class="btn icon" id="btn-full" aria-label="Pantalla completa" title="Pantalla completa">⛶</button>
                 </div>
               </div>
@@ -556,6 +706,23 @@ app.views.partida = (() => {
       video = $('#video', root);
       renderEvents(); renderNotes(); renderScrub(); openTab(tab);
 
+      const wireNoVideo = () => {
+        const b = $('#btn-convert', root);
+        if (b) b.onclick = async () => { b.disabled = true; await conv.convert(m.d.idPartida, m.me.campeonId); };
+      };
+      wireNoVideo();
+      $('#stage', root).addEventListener('click', (e) => { const c = e.target.closest('[data-cancel]'); if (c) conv.cancel(c.dataset.cancel); });
+      unsub = conv.on((c) => {
+        if (!root || !m || c.id !== Number(m.d.idPartida)) return;
+        if (c.estado === 'lista') { app.route(); return; }   // ya hay vídeo: se recarga la vista
+        const box = $('#noplay', root);
+        if (box) { box.outerHTML = noVideo(); wireNoVideo(); }
+      });
+      const saveBtn = $('#btn-save', root), roflBtn = $('#btn-rofl', root);
+      const name = `${DD.champName(m.me.campeonId)}${m.rival ? ' vs ' + DD.champName(m.rival.campeonId) : ''}${m.d.creado ? ' ' + String(m.d.creado).slice(0, 10) : ''}`;
+      if (saveBtn) { saveBtn.disabled = !m.video; saveBtn.onclick = () => exportFile(m.carpeta, 'partida.mp4', name); }
+      if (roflBtn) roflBtn.onclick = () => exportFile(m.carpeta, 'partida.rofl', name);
+
       root.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => openTab(b.dataset.tab));
       root.querySelectorAll('[data-evf]').forEach(b => b.onclick = () => { evFilter = b.dataset.evf; store.set('evFiltro', evFilter); renderEvents(); update(); });
       $('#ev-list', root).onclick = (e) => { const b = e.target.closest('[data-ev]'); if (b) { const ev = m.events[+b.dataset.ev]; seekG(Math.max(0, ev.g - 5), true); } };
@@ -580,7 +747,7 @@ app.views.partida = (() => {
       };
 
       if (!video) return;
-      video.playbackRate = speed;
+      video.playbackRate = speed * m.rate;
       video.volume = store.get('volumen', 0.8);
       const playBtn = $('#btn-play', root);
       const sync = () => { playBtn.textContent = video.paused ? '▶' : '❚❚'; playBtn.setAttribute('aria-label', video.paused ? 'Reproducir' : 'Pausar'); };
@@ -601,7 +768,7 @@ app.views.partida = (() => {
       $('#vol', root).oninput = (e) => { video.volume = +e.target.value; video.muted = false; store.set('volumen', video.volume); };
       $('#btn-mute', root).onclick = () => { video.muted = !video.muted; $('#btn-mute', root).textContent = video.muted ? '🔇' : '🔊'; };
       root.querySelectorAll('[data-speed]').forEach(b => b.onclick = () => {
-        video.playbackRate = +b.dataset.speed; store.set('velocidad', +b.dataset.speed);
+        video.playbackRate = +b.dataset.speed * m.rate; store.set('velocidad', +b.dataset.speed);
         root.querySelectorAll('[data-speed]').forEach(x => x.classList.toggle('on', x === b));
       });
       $('#btn-full', root).onclick = () => { const s = $('#stage', root); document.fullscreenElement ? document.exitFullscreen() : s.requestFullscreen().catch(() => { }); };
@@ -652,8 +819,9 @@ app.views.partida = (() => {
     leave() {
       if (video) { try { store.set('pos:' + m.carpeta, video.currentTime); video.pause(); video.removeAttribute('src'); video.load(); } catch { } }
       if (keyHandler) document.removeEventListener('keydown', keyHandler);
+      if (unsub) unsub();
       clearInterval(timer);
-      video = null; root = null; keyHandler = null; drawing = null; clipIn = null; clipEnd = null;
+      video = null; root = null; keyHandler = null; drawing = null; clipIn = null; clipEnd = null; unsub = null;
     }
   };
 })();
@@ -702,6 +870,7 @@ app.views.estadisticas = (() => {
   }
 
   function skillOrder(m) {
+    if (m.skills) return m.skills.slice(0, 18);
     const order = [];
     let prev = [0, 0, 0, 0];
     for (const s of m.snaps) {
@@ -714,6 +883,7 @@ app.views.estadisticas = (() => {
   }
 
   function purchases(m) {
+    if (m.buys) return m.buys;
     const out = [];
     let prev = [];
     for (const s of m.snaps) {

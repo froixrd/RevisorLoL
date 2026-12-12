@@ -5,6 +5,7 @@ using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.VisualBasic.FileIO;
@@ -26,6 +27,9 @@ namespace RevisorLoL
         private readonly NotifyIcon _tray = new NotifyIcon();
         private readonly ToolStripMenuItem _autoItem = new ToolStripMenuItem("Grabación automática");
         private readonly GameWatcher _watcher;
+        private readonly ClientGames _games;
+        private readonly ReplayConverter _converter;
+        private readonly Dictionary<long, ConversionStatus> _conversions = new Dictionary<long, ConversionStatus>();
         private readonly bool _startHidden;
         private bool _exiting, _trayTipShown, _webReady, _uiLogged;
 
@@ -63,6 +67,18 @@ namespace RevisorLoL
             _watcher = new GameWatcher(_settings);
             _watcher.StatusChanged += st => OnUi(() => OnStatus(st));
             _watcher.GameSaved += carpeta => OnUi(() => Post(new { tipo = "guardada", carpeta }));
+            _games = new ClientGames(_settings);
+            _converter = new ReplayConverter(_settings, _games);
+            _converter.StatusChanged += st => OnUi(() =>
+            {
+                _conversions[st.IdPartida] = st;
+                Post(new { tipo = "conversion", datos = st });
+                if (st.Estado == "lista") Post(new { tipo = "guardada", carpeta = st.Carpeta });
+                if (st.Estado == "lista" || st.Estado == "error")
+                    _tray.ShowBalloonTip(4000, "Revisor de partidas", st.Estado == "lista" ? "Replay convertido en vídeo." : "No se pudo convertir el replay: " + st.Mensaje,
+                        st.Estado == "lista" ? ToolTipIcon.Info : ToolTipIcon.Warning);
+            });
+            _watcher.Paused = () => _converter.Busy;
             _watcher.Start();
         }
 
@@ -223,6 +239,7 @@ namespace RevisorLoL
             microfono = _settings.GrabarMicrofono,
             queGrabar = _settings.QueGrabar,
             minimizarAlCerrar = _settings.MinimizarAlCerrar,
+            velocidadConversion = _settings.VelocidadConversion,
             iniciarConWindows = AppSettings.IniciarConWindows
         };
 
@@ -293,6 +310,7 @@ namespace RevisorLoL
                     _settings.GrabarMicrofono = J.Bool(a, "microfono");
                     _settings.QueGrabar = J.Str(a, "queGrabar");
                     _settings.MinimizarAlCerrar = J.Bool(a, "minimizarAlCerrar");
+                    _settings.VelocidadConversion = J.Int(a, "velocidadConversion");
                     _settings.Normalize();
                     _settings.Save();
                     bool startup = J.Bool(a, "iniciarConWindows");
@@ -320,6 +338,45 @@ namespace RevisorLoL
                     string dir = GameDir(J.Str(m, "carpeta"));
                     await Task.Run(() => FileSystem.DeleteDirectory(dir, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin));
                     return true;
+                }
+
+                case "historial":
+                    return await _games.ListAsync(CancellationToken.None);
+
+                case "analizar":
+                    return await _games.SaveAsync((long)J.Num(m, "idPartida"), J.Str(m, "campeonId"), CancellationToken.None);
+
+                case "convertir":
+                    _converter.Enqueue((long)J.Num(m, "idPartida"), J.Str(m, "campeonId"));
+                    return true;
+
+                case "cancelarConversion":
+                    _converter.Cancel((long)J.Num(m, "idPartida"));
+                    return true;
+
+                case "conversiones":
+                    return _conversions.Values.ToList();
+
+                case "exportar":
+                {
+                    string dir = GameDir(J.Str(m, "carpeta"));
+                    string file = J.Str(m, "archivo") == "partida.rofl" ? "partida.rofl" : "partida.mp4";
+                    string src = Path.Combine(dir, file);
+                    if (!File.Exists(src)) throw new FileNotFoundException("Esta partida no tiene ese archivo.");
+                    string name = J.Str(m, "nombre");
+                    foreach (char c in Path.GetInvalidFileNameChars()) name = (name ?? "").Replace(c, '_');
+                    using (var dlg = new SaveFileDialog
+                    {
+                        FileName = (string.IsNullOrWhiteSpace(name) ? Path.GetFileName(dir) : name) + Path.GetExtension(file),
+                        Filter = file.EndsWith(".mp4") ? "Vídeo MP4|*.mp4" : "Replay de LoL|*.rofl",
+                        InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyVideos)
+                    })
+                    {
+                        if (dlg.ShowDialog(this) != DialogResult.OK) return null;
+                        string dest = dlg.FileName;
+                        await Task.Run(() => File.Copy(src, dest, true));
+                        return dest;
+                    }
                 }
 
                 case "parar":
@@ -427,6 +484,7 @@ namespace RevisorLoL
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
             _tray.Visible = false;
+            _converter.Dispose();
             _watcher.Dispose();     // si estaba grabando, cierra el vídeo y guarda los datos
             _tray.Dispose();
             base.OnFormClosed(e);

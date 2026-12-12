@@ -149,6 +149,18 @@ namespace RevisorLoL
             catch (HttpRequestException) { return null; }
         }
 
+        public async Task<bool> PostAsync(string path, string json, CancellationToken ct)
+        {
+            try
+            {
+                using (var content = new StringContent(json ?? "{}", Encoding.UTF8, "application/json"))
+                using (var resp = await _http.PostAsync(path.TrimStart('/'), content, ct).ConfigureAwait(false))
+                    return resp.IsSuccessStatusCode;
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return false; }
+            catch (HttpRequestException) { return false; }
+        }
+
         public void Dispose() => _http.Dispose();
     }
 }

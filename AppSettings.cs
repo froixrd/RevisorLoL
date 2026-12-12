@@ -27,6 +27,7 @@ namespace RevisorLoL
         public bool SoloSonidoDelJuego { get; set; }
         public bool GrabarMicrofono { get; set; }
         public string QueGrabar { get; set; } = "pantalla";   // "pantalla" | "ventana"
+        public int VelocidadConversion { get; set; } = 1;      // 1 = vídeo perfecto, 2 = el doble de rápido
         public bool MinimizarAlCerrar { get; set; } = true;
         public int[] Ventana { get; set; }
 
@@ -60,6 +61,7 @@ namespace RevisorLoL
             if (CalidadMbps < 2) CalidadMbps = 2;
             if (CalidadMbps > 40) CalidadMbps = 40;
             if (QueGrabar != "ventana") QueGrabar = "pantalla";
+            if (VelocidadConversion != 2) VelocidadConversion = 1;
         }
 
         public void Save()

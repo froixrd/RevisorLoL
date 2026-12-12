@@ -141,7 +141,7 @@ h3 { font-size: 14px; }
 .ev { display: flex; gap: 10px; align-items: flex-start; justify-content: flex-start; width: 100%; text-align: left; padding: 8px 10px; border-radius: 8px; border: 1px solid transparent; background: transparent; }
 .ev:hover { background: var(--panel-2); }
 .ev.cur { border-color: var(--accent); background: var(--panel-2); }
-.ev .t { font-family: var(--mono); font-size: 12px; color: var(--dim); min-width: 42px; padding-top: 2px; }
+.ev .t { width: auto; flex: 0 0 auto; font-family: var(--mono); font-size: 12px; color: var(--dim); min-width: 42px; padding-top: 2px; }
 .ev .b { flex: 1; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 0; text-align: left; }
 .ev .l { display: flex; gap: 6px; align-items: center; justify-content: flex-start; flex-wrap: wrap; }
 .ev .p { color: var(--dimmer); font-size: 12px; }
@@ -208,3 +208,34 @@ select, .text { height: 38px; padding: 0 10px; border-radius: 8px; border: 1px s
 .path-row .text { flex: 1; }
 .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--panel-2); border: 1px solid var(--line-2); padding: 10px 16px; border-radius: 10px; z-index: 50; box-shadow: 0 8px 30px rgba(0,0,0,.4); }
 @media (max-width: 700px) { .form { grid-template-columns: 1fr; } .form .help { grid-column: 1; } .rec-status { margin-left: 0; } }
+
+/* ---- Historial de LoL y conversión de replays ---- */
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+.btn.primary:disabled:hover { border-color: var(--accent); }
+a.btn { color: var(--text); }
+.seg.big button { height: 38px; padding: 0 16px; font-size: 15px; }
+.pill.inline { padding: 2px 9px; font-size: 12px; }
+.tag { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 5px; font-size: 12px; font-weight: 600; background: var(--panel-2); color: var(--dim); }
+.tag.ok { background: rgba(56, 209, 191, .14); color: var(--accent); }
+.hlist { display: flex; flex-direction: column; }
+.hrow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 14px; padding: 12px 16px; border-top: 1px solid var(--line); }
+.hrow:first-child { border-top: 0; }
+.hrow > .ico { width: 44px; height: 44px; }
+.h-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.h-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 15px; }
+.h-kda { display: flex; flex-direction: column; align-items: flex-end; font-variant-numeric: tabular-nums; font-size: 13px; }
+.h-actions { display: flex; gap: 6px; justify-content: flex-end; align-items: center; }
+.h-actions .tag { height: 40px; padding: 0 12px; }
+.conv { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 4px; }
+.conv-bar { flex: 1 1 140px; min-width: 120px; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.conv-bar > span { display: block; height: 100%; background: var(--accent); border-radius: 3px; transition: width .6s ease; }
+.conv-msg { font-size: 12px; color: var(--dim); }
+.conv .btn { height: 30px; padding: 0 10px; font-size: 12px; }
+.conv.err .conv-msg { color: var(--red); }
+.stage .noplay .conv { width: min(420px, 100%); justify-content: center; }
+.stage .noplay .btn.primary { margin-top: 6px; }
+@media (max-width: 760px) {
+  .hrow { grid-template-columns: auto minmax(0, 1fr); }
+  .h-kda { grid-column: 2; align-items: flex-start; flex-direction: row; gap: 10px; }
+  .h-actions { grid-column: 1 / -1; justify-content: flex-start; flex-wrap: wrap; }
+}

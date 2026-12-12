@@ -6,6 +6,12 @@ revisarlas después: el vídeo con sonido, los eventos de la partida sincronizad
 rival, el mapa con las posiciones, el marcador completo, el orden de habilidades,
 los objetos que compraste… y tus propias notas, clips y dibujos sobre el vídeo.
 
+También trae las partidas que **no grabaste**: en *Biblioteca › Historial de LoL* salen tus
+últimas 20 partidas. **Analizar** guarda sus datos al momento, y **Convertir a vídeo** descarga
+el replay con el cliente de LoL, lo abre y lo graba siguiendo a tu campeón, para verlo en el
+reproductor del programa con todo sincronizado. **Guardar vídeo** exporta el MP4 donde quieras
+y **Guardar replay** el `.rofl`.
+
 ## Descargar y usar
 
 1. Descarga [`dist/RevisorLoL.zip`](dist/RevisorLoL.zip) (botón *Download raw file*).
@@ -30,7 +36,14 @@ tienen; si falta, el programa lo avisa y da el enlace de Microsoft).
 - Al terminar pide al **cliente de LoL** (con la sesión que ya tienes iniciada; no hace falta
   clave de Riot) las estadísticas completas y la línea de tiempo (oro y posiciones minuto a minuto).
 - Cada partida se guarda en su carpeta (por defecto `Vídeos\RevisorLoL`): `partida.mp4`,
-  `datos.json`, `resumen.json`, `notas.json` y los datos del cliente (`cliente-*.json`).
+  `datos.json`, `resumen.json`, `notas.json`, los datos del cliente (`cliente-*.json`) y, si la
+  convertiste desde el replay, una copia de `partida.rofl`.
+- **Convertir replays**: el programa activa la *Replay API* del juego (`EnableReplayApi=1` en
+  `Config\game.cfg` de tu instalación de LoL; la primera vez guarda una copia `game.cfg.revisor-copia`),
+  pide al cliente que descargue y abra el replay, pone la cámara siguiendo a tu campeón y graba
+  la ventana del replay de principio a fin. Tarda lo que dura la partida (o la mitad a 2×, sin
+  sonido; se elige en Ajustes). Si estás jugando, espera a que acabes. LoL solo guarda los
+  replays del parche actual: los de parches anteriores ya no se pueden convertir, pero sus datos sí.
 - Los iconos de campeones, objetos, hechizos y runas, y el mapa, vienen de **Data Dragon**,
   el servicio público de Riot. Nada más sale de tu PC.
 

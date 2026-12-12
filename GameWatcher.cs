@@ -28,6 +28,9 @@ namespace RevisorLoL
 
         public WatcherStatus Status { get; private set; } = new WatcherStatus();
 
+        // Mientras se convierte un replay no se graba nada en directo.
+        public Func<bool> Paused { get; set; }
+
         public GameWatcher(AppSettings settings) { _settings = settings; }
 
         public void Start() => _loop = Task.Run(() => LoopAsync(_cts.Token));
@@ -55,7 +58,7 @@ namespace RevisorLoL
                         {
                             string state = _settings.GrabacionAutomatica ? "esperando" : "apagado";
                             if (state != lastState) { Publish(new WatcherStatus { Estado = state }); lastState = state; }
-                            if (!_settings.GrabacionAutomatica || !LiveClient.GameRunning())
+                            if (!_settings.GrabacionAutomatica || !LiveClient.GameRunning() || (Paused?.Invoke() ?? false))
                             {
                                 await Task.Delay(2000, ct).ConfigureAwait(false);
                                 continue;

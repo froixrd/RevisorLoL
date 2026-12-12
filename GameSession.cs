@@ -271,6 +271,7 @@ namespace RevisorLoL
                 var summary = new Dictionary<string, object>
                 {
                     ["carpeta"] = FolderName,
+                    ["idPartida"] = GameId,
                     ["fecha"] = _startedAt.ToString("o", CultureInfo.InvariantCulture),
                     ["campeon"] = Champion,
                     ["campeonId"] = ChampionId,
