@@ -54,9 +54,9 @@ namespace RevisorLoL
             bool window = s.QueGrabar == "ventana" && hwnd != IntPtr.Zero;
             if (window)
             {
+                // Las ventanas siempre se graban con Windows Graphics Capture.
                 sources.Add(new WindowRecordingSource(hwnd)
                 {
-                    RecorderApi = RecorderApi.WindowsGraphicsCapture,
                     IsBorderRequired = false,
                     IsCursorCaptureEnabled = true
                 });

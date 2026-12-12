@@ -1,3 +1,27 @@
 <!doctype html>
-<html lang="es"><head><meta charset="utf-8"><title>Revisor de partidas</title></head>
-<body style="background:#0D1117;color:#E6EDF3;font-family:Segoe UI,sans-serif">Cargando…</body></html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Revisor de partidas</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="#/biblioteca" aria-label="Revisor de partidas: biblioteca">
+      <svg width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M14 2 25 8.5v11L14 26 3 19.5v-11z"/><path d="M11 10l7 4-7 4z" fill="currentColor"/></svg>
+      <span class="brand-name">Revisor</span><span class="brand-sub">de partidas</span>
+    </a>
+    <nav class="tabs" aria-label="Secciones">
+      <a href="#/biblioteca" data-nav="biblioteca">Biblioteca</a>
+      <a href="#/partida" data-nav="partida" class="needs-game">Ver partida</a>
+      <a href="#/estadisticas" data-nav="estadisticas" class="needs-game">Estadísticas</a>
+      <a href="#/ajustes" data-nav="ajustes">Ajustes</a>
+    </nav>
+    <div id="rec-status" class="rec-status" role="status" aria-live="polite"></div>
+  </header>
+  <main id="view" class="view"></main>
+  <script src="app.js"></script>
+  <script src="partida.js"></script>
+</body>
+</html>
