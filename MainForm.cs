@@ -27,7 +27,7 @@ namespace RevisorLoL
         private readonly ToolStripMenuItem _autoItem = new ToolStripMenuItem("Grabación automática");
         private readonly GameWatcher _watcher;
         private readonly bool _startHidden;
-        private bool _exiting, _trayTipShown, _webReady;
+        private bool _exiting, _trayTipShown, _webReady, _uiLogged;
 
         public MainForm(bool startHidden)
         {
@@ -178,6 +178,7 @@ namespace RevisorLoL
             };
             core.NavigationCompleted += (s, e) =>
             {
+                if (!e.IsSuccess) Log.Error("La interfaz no cargó: " + e.WebErrorStatus);
                 _webReady = true;
                 OnStatus(_watcher.Status);
             };
@@ -250,6 +251,7 @@ namespace RevisorLoL
             switch (tipo)
             {
                 case "estado":
+                    if (!_uiLogged) { _uiLogged = true; Log.Info("Interfaz cargada"); }
                     return _watcher.Status;
 
                 case "ajustes":
