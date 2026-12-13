@@ -553,3 +553,4 @@ a.btn { color: var(--chalk); }
   .top-state { margin-left: 0; width: 100%; }
   .pv-tl { order: 0; }
 }
+.gi-items > :nth-child(7), .items > :nth-child(7) { margin-left: 5px; }

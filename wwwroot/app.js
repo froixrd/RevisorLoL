@@ -131,6 +131,15 @@ const DD = (() => {
     itemName: (id) => items && items[id] ? items[id].name : 'Objeto ' + id,
     itemGold: (id) => items && items[id] ? items[id].gold.total : 0,
     hasItems: () => !!items,
+    // Componentes de un objeto (y los componentes de esos), para saber qué se gasta al construirlo.
+    itemParts(id) {
+      const out = new Set();
+      const walk = (x) => { const it = items && items[x]; if (!it || !it.from) return; for (const c of it.from) if (!out.has(+c)) { out.add(+c); walk(c); } };
+      walk(id);
+      return out;
+    },
+    isTrinket: (id) => [3340, 3363, 3364, 3330, 3513].includes(+id) || !!(items && items[id] && (items[id].tags || []).includes('Trinket')),
+    itemStacks: (id) => [2003, 2055, 2010].includes(+id) ? 5 : (items && items[id] && items[id].stacks > 1 ? items[id].stacks : 1),
     spellImg: (id) => spells && spells[id] ? `${BASE}/cdn/${version}/img/spell/${spells[id].image.full}` : '',
     spellName: (id) => spells && spells[id] ? spells[id].name : id,
     runeImg: (id) => runes && runes[id] ? `${BASE}/cdn/img/${runes[id].icon}` : '',

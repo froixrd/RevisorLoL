@@ -183,9 +183,16 @@ namespace RevisorLoL
             {
                 foreach (var p in arr.Value.EnumerateArray())
                 {
-                    var items = new List<int>();
+                    // Cada objeto en su hueco del inventario, como en el juego (0-5 objetos, 6 abalorio).
+                    var items = new int[7];
                     var its = J.Arr(p, "items");
-                    if (its != null) foreach (var it in its.Value.EnumerateArray()) items.Add(J.Int(it, "itemID"));
+                    if (its != null)
+                        foreach (var it in its.Value.EnumerateArray())
+                        {
+                            int slot = J.Int(it, "slot"), id = J.Int(it, "itemID");
+                            if (slot >= 0 && slot < 7 && items[slot] == 0) items[slot] = id;
+                            else { int free = Array.IndexOf(items, 0); if (free >= 0) items[free] = id; }
+                        }
                     players.Add(new
                     {
                         k = J.Int(p, "scores", "kills"),

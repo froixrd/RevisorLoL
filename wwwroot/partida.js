@@ -62,7 +62,10 @@ const Game = (() => {
     // Recorre los eventos en orden: KDA, objetos y habilidades de cada uno, y los eventos de la partida.
     const frames = ((linea && linea.frames) || []).slice().sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
     const kda = players.map(() => ({ k: 0, d: 0, a: 0 }));
-    const bags = players.map(() => []);
+    // Inventario de cada jugador por huecos, como en el juego: objetos en el primer hueco libre (0-5),
+    // el abalorio en el 6 y las pociones y guardianes de control acumulados en un solo hueco.
+    const bags = players.map(() => Array(7).fill(0));
+    const stacks = players.map(() => ({}));
     const hab = [0, 0, 0, 0];
     const eventos = [{ EventName: 'GameStart', EventTime: 0 }];
     if (dur > 70) eventos.push({ EventName: 'MinionsSpawning', EventTime: 65 });
@@ -76,13 +79,42 @@ const Game = (() => {
         g, yo: { lvl: me >= 0 && pf[players[me].pid] ? pf[players[me].pid].level : 0, hab: hab.slice() },
         p: players.map((p, i) => {
           const x = pf[p.pid] || {};
-          return { k: kda[i].k, d: kda[i].d, a: kda[i].a, cs: (x.minionsKilled || 0) + (x.jungleMinionsKilled || 0), w: 0, lvl: x.level || 0, it: bags[i].slice(0, 7), m: false };
+          return { k: kda[i].k, d: kda[i].d, a: kda[i].a, cs: (x.minionsKilled || 0) + (x.jungleMinionsKilled || 0), w: 0, lvl: x.level || 0, it: bags[i].slice(), m: false };
         })
       });
     };
-    const remove = (i, id) => { const b = bags[i]; const k = b.indexOf(id); if (k >= 0) b.splice(k, 1); };
+    const remove = (i, id) => {
+      const b = bags[i];
+      const k = b.lastIndexOf(id);
+      if (k < 0) return;
+      if ((stacks[i][id] || 1) > 1) { stacks[i][id]--; return; }
+      delete stacks[i][id]; b[k] = 0;
+    };
+    const add = (i, id) => {
+      const b = bags[i];
+      if (DD.isTrinket(id)) { b[6] = id; return; }
+      if (DD.itemStacks(id) > 1 && b.includes(id)) { stacks[i][id] = (stacks[i][id] || 1) + 1; return; }
+      let k = b.indexOf(0);
+      if (k < 0 || k > 5) return;   // inventario lleno
+      b[k] = id;
+    };
+    // En el mismo instante, primero se quitan los componentes (y lo vendido) y luego entra lo comprado:
+    // así el objeto nuevo ocupa el hueco que dejan sus componentes, como en el juego.
+    const ORDER = { ITEM_UNDO: 0, ITEM_SOLD: 1, ITEM_DESTROYED: 1, ITEM_PURCHASED: 2 };
+    const evOrder = (a, b) => ((a.timestamp || 0) - (b.timestamp || 0)) || (((ORDER[a.type] ?? 3) - (ORDER[b.type] ?? 3)));
     for (const f of frames) {
-      for (const e of (f.events || []).slice().sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0))) {
+      // Componentes gastados al construir un objeto: aunque el cliente los apunte un instante después,
+      // se quitan antes de colocar el objeto nuevo.
+      const evs = (f.events || []).map(e => Object.assign({}, e));
+      for (const pu of evs) {
+        if (pu.type !== 'ITEM_PURCHASED') continue;
+        const parts = DD.itemParts(pu.itemId);
+        if (!parts.size) continue;
+        for (const de of evs)
+          if (de.type === 'ITEM_DESTROYED' && de.participantId === pu.participantId && parts.has(de.itemId) &&
+              Math.abs((de.timestamp || 0) - (pu.timestamp || 0)) <= 1000) de.timestamp = pu.timestamp;
+      }
+      for (const e of evs.sort(evOrder)) {
         const g = (e.timestamp || 0) / 1000;
         const i = idx[e.participantId];
         switch (e.type) {
@@ -115,7 +147,7 @@ const Game = (() => {
             break;
           }
           case 'ITEM_PURCHASED':
-            if (i != null) { bags[i].push(e.itemId); if (i === me && DD.itemGold(e.itemId) >= 900) buys.push({ id: e.itemId, g }); }
+            if (i != null) { add(i, e.itemId); if (i === me && DD.itemGold(e.itemId) >= 900) buys.push({ id: e.itemId, g }); }
             break;
           case 'ITEM_SOLD': case 'ITEM_DESTROYED':
             if (i != null) remove(i, e.itemId);
@@ -123,7 +155,7 @@ const Game = (() => {
           case 'ITEM_UNDO':
             if (i != null) {
               if (e.beforeId) { remove(i, e.beforeId); if (i === me) { const k = buys.map(b => b.id).lastIndexOf(e.beforeId); if (k >= 0) buys.splice(k, 1); } }
-              if (e.afterId) bags[i].push(e.afterId);
+              if (e.afterId) add(i, e.afterId);
             }
             break;
           case 'SKILL_LEVEL_UP':
@@ -351,6 +383,21 @@ const Game = (() => {
   }
   const cap = s => s ? s[0].toUpperCase() + s.slice(1) : s;
 
+  // Objetos por huecos: 0-5 y el abalorio en el 6. Las partidas antiguas guardaban solo la lista.
+  function slotItems(arr) {
+    arr = (arr || []).map(x => +x || 0);
+    if (arr.length === 7) {
+      // Ya va por huecos; por si acaso, el abalorio siempre al final.
+      const t = arr.findIndex((id, k) => k < 6 && id && DD.isTrinket(id));
+      if (t >= 0 && !arr[6]) { arr[6] = arr[t]; arr[t] = 0; }
+      return arr;
+    }
+    const out = Array(7).fill(0), rest = [];
+    for (const id of arr) { if (!id) continue; if (!out[6] && DD.isTrinket(id)) out[6] = id; else rest.push(id); }
+    rest.slice(0, 6).forEach((id, k) => out[k] = id);
+    return out;
+  }
+
   // ---- Oro: del cliente (exacto, por minuto) o el valor de los objetos (cada 5 s) ----
   function itemsGold(items) { return (items || []).reduce((t, id) => t + DD.itemGold(id), 0); }
   function buildGold(m) {
@@ -558,7 +605,7 @@ const Game = (() => {
     return out;
   }
 
-  return { load, snapAt, positionsAt, itemsGold, goldAt: goldDiffAt, objectivesAt, goldOfAt, invalidate: (c) => cache.delete(c) };
+  return { load, snapAt, positionsAt, itemsGold, slotItems, goldAt: goldDiffAt, objectivesAt, goldOfAt, invalidate: (c) => cache.delete(c) };
 })();
 
 // ---- Piezas de interfaz compartidas por "Ver partida" y "Estadísticas" ----
@@ -714,8 +761,7 @@ app.views.partida = (() => {
           const opp = p.posicion ? m.players.find(x => x.equipo !== p.equipo && x.posicion === p.posicion) : null;
           const gm = Game.goldOfAt(m, p.i, g), go = opp ? Game.goldOfAt(m, opp.i, g) : null;
           const diff = gm != null && go != null ? Math.round((gm - go) / 50) * 50 : null;
-          const items = s ? (s.it || []).slice(0, 7) : [];
-          while (items.length < 7) items.push(0);
+          const items = s ? Game.slotItems(s.it) : Array(7).fill(0);
           return `<div class="gi-row ${p.yo ? 'me' : ''}">
             <span class="gi-champ">${champIcon(p.campeonId)}<span class="lvl num">${s ? s.lvl : ''}</span></span>
             <span class="gi-sp">${(p.hechizos || []).filter(Boolean).slice(0, 2).map(h => icon(DD.spellImg(h), DD.spellName(h), 'xs')).join('')}</span>
@@ -1211,7 +1257,7 @@ app.views.estadisticas = (() => {
       return slots;
     }
     const last = Game.snapAt(m, m.dur);
-    return last && last.p && last.p[p.i] ? last.p[p.i].it : [];
+    return last && last.p && last.p[p.i] ? Game.slotItems(last.p[p.i].it) : [];
   }
   function table(m, team, title, color, last) {
     const ps = m.players.filter(p => p.equipo === team);
