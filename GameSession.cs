@@ -138,7 +138,7 @@ namespace RevisorLoL
             // Pares (segundo de vídeo, segundo de partida) para sincronizar el vídeo con el reloj del juego.
             // Mientras el grabador arranca (aún sin vídeo) no se apuntan.
             bool videoRunning = !_recording || _recorder.VideoSeconds > 0;
-            if (videoRunning && (g - _lastSyncG >= 5 || _sync.Count == 0))
+            if (videoRunning && (g - _lastSyncG >= 2 || _sync.Count == 0))
             {
                 _sync.Add(new[] { Math.Round(v, 2), Math.Round(g, 2) });
                 _lastSyncG = g;
@@ -163,6 +163,8 @@ namespace RevisorLoL
                     {
                         GameEnded = true;
                         GameEndSeenUtc = DateTime.UtcNow;
+                        // Último par de sincronización justo al caer el nexo (aquí se corta el vídeo).
+                        if (videoRunning && g > _lastSyncG) { _sync.Add(new[] { Math.Round(v, 2), Math.Round(g, 2) }); _lastSyncG = g; }
                         string r = J.Str(ev, "Result");
                         Result = r == "Win" ? "Victoria" : r == "Lose" ? "Derrota" : r;
                     }

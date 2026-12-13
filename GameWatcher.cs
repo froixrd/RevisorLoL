@@ -44,12 +44,23 @@ namespace RevisorLoL
             try { StatusChanged?.Invoke(st); } catch (Exception ex) { Log.Error("Error al avisar del estado", ex); }
         }
 
+        private static double GameClock(string json)
+        {
+            try
+            {
+                using (var d = System.Text.Json.JsonDocument.Parse(json))
+                    return J.Num(d.RootElement, "gameData", "gameTime");
+            }
+            catch { return -1; }
+        }
+
         private async Task LoopAsync(CancellationToken ct)
         {
             using (var live = new LiveClient())
             {
                 DateTime lastOk = DateTime.UtcNow;
                 string lastState = null;
+                double lastClock = -1;   // reloj de la partida en la vuelta anterior (antes de empezar a grabar)
                 while (!ct.IsCancellationRequested)
                 {
                     try
@@ -64,8 +75,19 @@ namespace RevisorLoL
                                 continue;
                             }
                             string json = await live.GetAllGameDataAsync(ct).ConfigureAwait(false);
-                            if (json == null) { await Task.Delay(1000, ct).ConfigureAwait(false); continue; }
+                            if (json == null) { lastClock = -1; await Task.Delay(500, ct).ConfigureAwait(false); continue; }
 
+                            // Solo se graba la partida: se espera a que el reloj del juego corra
+                            // (nada de pantalla de carga) y se mira cada cuarto de segundo para no perder el inicio.
+                            double clock = GameClock(json);
+                            bool running = clock > 0 && lastClock >= 0 && clock > lastClock;
+                            if (!running)
+                            {
+                                lastClock = clock;
+                                await Task.Delay(250, ct).ConfigureAwait(false);
+                                continue;
+                            }
+                            lastClock = -1;
                             _stopRequested = false;
                             _session = GameSession.TryBegin(json, _settings);
                             if (_session == null)
@@ -91,15 +113,20 @@ namespace RevisorLoL
                             }
                             PublishSession();
 
-                            bool ended = _session.GameEnded && (DateTime.UtcNow - _session.GameEndSeenUtc).TotalSeconds > 4;
+                            // Se para en cuanto cae el nexo: sin la explosión ni la pantalla de victoria.
+                            bool ended = _session.GameEnded;
                             bool gone = !LiveClient.GameRunning() || (DateTime.UtcNow - lastOk).TotalSeconds > 20;
                             if (ended || gone || _stopRequested)
                             {
+                                bool stopped = _stopRequested;
                                 await FinishAsync(ct).ConfigureAwait(false);
                                 lastState = null;
+                                // Que no vuelva a empezar a grabar la pantalla final de la misma partida.
+                                while ((ended || stopped) && !ct.IsCancellationRequested && LiveClient.GameRunning())
+                                    await Task.Delay(2000, ct).ConfigureAwait(false);
                                 continue;
                             }
-                            await Task.Delay(1000, ct).ConfigureAwait(false);
+                            await Task.Delay(500, ct).ConfigureAwait(false);
                         }
                     }
                     catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }

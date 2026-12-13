@@ -149,6 +149,10 @@ namespace RevisorLoL
             {
                 JsonElement pb = await WaitForReplayApiAsync(api, cfgPath, st, ct).ConfigureAwait(false);
                 double length = J.Num(pb, "length");
+                // Se graba solo hasta que cae el nexo (el replay sigue unos segundos más).
+                double endAt = length;
+                double official = GameDuration(folder);
+                if (official > 60 && official < length) endAt = official;
                 double speed = _settings.VelocidadConversion == 2 ? 2.0 : 1.0;
 
                 // Al principio, en pausa, con la cámara siguiendo a tu campeón y sin la barra del replay.
@@ -180,15 +184,19 @@ namespace RevisorLoL
                             double g = J.Num(p.Value, "time");
                             double v = recorder.VideoSeconds;
                             if (g - lastG >= 2 || sync.Count == 0) { sync.Add(new[] { Math.Round(v, 2), Math.Round(g, 2) }); lastG = g; }
-                            st.Progreso = 0.05 + 0.93 * Math.Min(1, g / length);
-                            st.Mensaje = $"Grabando el replay: {Clock(g)} de {Clock(length)}";
+                            st.Progreso = 0.05 + 0.93 * Math.Min(1, g / endAt);
+                            st.Mensaje = $"Grabando el replay: {Clock(g)} de {Clock(endAt)}";
                             Publish(st);
-                            if (g >= length - 0.6) { ok = true; break; }
+                            if (g >= endAt - 0.25)
+                            {
+                                sync.Add(new[] { Math.Round(recorder.VideoSeconds, 2), Math.Round(g, 2) });
+                                ok = true; break;
+                            }
                             if (J.Bool(p.Value, "paused") && !J.Bool(p.Value, "seeking"))
                                 await api.PostAsync("replay/playback", "{\"paused\":false}", ct).ConfigureAwait(false);
                         }
                         if (DateTime.UtcNow > deadline) throw new TimeoutException("El replay tardó demasiado.");
-                        await Task.Delay(1000, ct).ConfigureAwait(false);
+                        await Task.Delay(lastG >= endAt - 5 ? 200 : 1000, ct).ConfigureAwait(false);
                     }
                 }
                 finally
@@ -520,6 +528,17 @@ namespace RevisorLoL
                 Log.Info($"No se pudo grabar el replay ({attempt.Item1}, sonido {attempt.Item2}): {error}");
             }
             throw new InvalidOperationException(error);
+        }
+
+        private static double GameDuration(string folder)
+        {
+            try
+            {
+                string path = Path.Combine(folder, "cliente-partida.json");
+                if (!File.Exists(path)) return 0;
+                using (var d = JsonDocument.Parse(File.ReadAllText(path))) return J.Num(d.RootElement, "gameDuration");
+            }
+            catch { return 0; }
         }
 
         private static string Clock(double s) => $"{(int)s / 60:00}:{(int)s % 60:00}";
