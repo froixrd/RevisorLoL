@@ -217,6 +217,7 @@ const app = {
     });
     if (app.current && app.current.leave) app.current.leave();
     const view = $('#view');
+    view.className = 'view';
     view.innerHTML = '';
     app.current = app.views[name];
     try { await app.current.enter(view, arg); }

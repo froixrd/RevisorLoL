@@ -194,6 +194,8 @@ const Game = (() => {
     m.gold = buildGold(m);
     m.events = buildEvents(m);
     m.phases = buildPhases(m);
+    m.fights = buildFights(m);
+    m.segments = buildSegments(m);
     return m;
   }
 
@@ -285,7 +287,7 @@ const Game = (() => {
     const forUs = (name) => teamOf(name) === m.myTeam;
     for (const e of m.d.eventos || []) {
       const g = e.EventTime || 0, n = e.EventName;
-      let kind = null, label = '', place = '', mine = false;
+      let kind = null, label = '', place = '', mine = false, extra = {};
       switch (n) {
         case 'GameStart': kind = 'otro'; label = 'Empieza la partida'; break;
         case 'MinionsSpawning': kind = 'otro'; label = 'Salen los súbditos'; break;
@@ -297,6 +299,9 @@ const Game = (() => {
           else if (assisted) { kind = 'asistencia'; label = `Ayudas a matar a ${who(m, e.VictimName)}`; mine = true; }
           else { kind = 'kill'; label = `${cap(who(m, e.KillerName))} mata a ${who(m, e.VictimName)}`; }
           place = zone(m, killPosition(m, g, victim));
+          extra = { ck: true, ki: killer ? killer.i : null, vi: victim ? victim.i : null,
+            as: (e.Assisters || []).map(a => findPlayer(m, a)).filter(Boolean).map(p => p.i),
+            team: victim ? (victim.equipo === m.myTeam ? 'enemy' : 'ally') : (killer && killer.equipo === m.myTeam ? 'ally' : 'enemy') };
           break;
         }
         case 'FirstBlood': kind = 'otro'; label = `Primera sangre para ${who(m, e.Recipient)}`; mine = !!(findPlayer(m, e.Recipient) || {}).yo; break;
@@ -311,13 +316,15 @@ const Game = (() => {
           const ours = forUs(e.KillerName);
           kind = ours ? 'objetivo' : 'objetivoRival';
           label = `Dragón ${DRAG[e.DragonType] || ''} para ${ours ? 'tu equipo' : 'el rival'}${e.Stolen === 'True' || e.Stolen === true ? ' (robado)' : ''}`;
-          place = 'Río inferior'; mine = true; break;
+          place = 'Río inferior'; mine = true;
+          extra = { team: ours ? 'ally' : 'enemy', obj: 'dragon', dtype: e.DragonType || '' }; break;
         }
         case 'HeraldKill': case 'BaronKill': case 'HordeKill': case 'AtakhanKill': {
           const ours = forUs(e.KillerName);
           const what = { HeraldKill: 'Heraldo de la Grieta', BaronKill: 'Barón Nashor', HordeKill: 'Larvas del Vacío', AtakhanKill: 'Atakhan' }[n];
           kind = ours ? 'objetivo' : 'objetivoRival'; label = `${what} para ${ours ? 'tu equipo' : 'el rival'}`;
-          place = n === 'BaronKill' || n === 'HeraldKill' || n === 'HordeKill' ? 'Río superior' : ''; mine = true; break;
+          place = n === 'BaronKill' || n === 'HeraldKill' || n === 'HordeKill' ? 'Río superior' : ''; mine = true;
+          extra = { team: ours ? 'ally' : 'enemy', obj: { HeraldKill: 'herald', BaronKill: 'baron', HordeKill: 'grubs', AtakhanKill: 'atakhan' }[n], what }; break;
         }
         case 'TurretKilled': case 'InhibKilled': {
           const struct = e.TurretKilled || e.InhibKilled || '';
@@ -327,12 +334,13 @@ const Game = (() => {
           kind = lost ? 'torreRival' : 'torre';
           label = lost ? `Cae tu ${what}` : `Derribáis un${what === 'torre' ? 'a' : ''} ${what}`;
           const lane = laneOfStructure(struct);
-          place = lane ? 'Línea ' + lane : ''; mine = true; break;
+          place = lane ? 'Línea ' + lane : ''; mine = true;
+          extra = { team: lost ? 'enemy' : 'ally', obj: n === 'TurretKilled' ? 'tower' : 'inhib', lane }; break;
         }
         case 'GameEnd': kind = 'fin'; label = e.Result === 'Win' ? 'Victoria' : e.Result === 'Lose' ? 'Derrota' : 'Fin de la partida'; mine = true; break;
         default: continue;
       }
-      out.push({ g, kind, label, place, mine, color: KINDS[kind][1], kindLabel: KINDS[kind][0] });
+      out.push(Object.assign({ g, kind, label, place, mine, color: KINDS[kind][1], kindLabel: KINDS[kind][0] }, extra));
     }
     // Marcas de fase, con su resumen.
     if (m.dur > LANE_END + 30) out.push({ g: LANE_END, kind: 'fase', label: 'Fin de la fase de líneas', place: '', mine: true, color: KINDS.fase[1], kindLabel: 'Fase' });
@@ -402,6 +410,136 @@ const Game = (() => {
     return out;
   }
 
+
+  // ---- Peleas: muertes de campeones seguidas (menos de 15 s entre una y otra) ----
+  function buildFights(m) {
+    const kills = m.events.filter(e => e.ck);
+    const groups = [];
+    for (const k of kills) {
+      const last = groups[groups.length - 1];
+      if (last && k.g - last[last.length - 1].g <= 15) last.push(k); else groups.push([k]);
+    }
+    const meI = m.me.i;
+    const out = [];
+    for (const gk of groups) {
+      if (gk.length < 2) continue;
+      const a = gk[0].g, b = gk[gk.length - 1].g;
+      const ally = new Set(), enemy = new Set();
+      let won = 0, lost = 0, mk = 0, md = 0, ma = 0;
+      for (const k of gk) {
+        for (const i of [k.ki, k.vi, ...(k.as || [])]) {
+          if (i == null || !m.players[i]) continue;
+          (m.players[i].equipo === m.myTeam ? ally : enemy).add(i);
+        }
+        if (k.team === 'ally') won++; else lost++;
+        if (k.ki === meI) mk++;
+        if (k.vi === meI) md++;
+        if ((k.as || []).includes(meI)) ma++;
+      }
+      const obj = m.events.find(e => e.obj && e.obj !== 'tower' && e.obj !== 'inhib' && e.g >= a - 10 && e.g <= b + 30);
+      const big = gk.length >= 4 || ally.size + enemy.size >= 6;
+      const res = won > lost ? 'ganada' : won < lost ? 'perdida' : 'igualada';
+      out.push({
+        a, b, kills: gk, won, lost, me: { k: mk, d: md, a: ma }, mine: mk + md + ma > 0,
+        ally: [...ally], enemy: [...enemy], obj, res,
+        label: `${big ? 'Pelea de equipo' : 'Escaramuza'} ${res}`, team: won > lost ? 'ally' : won < lost ? 'enemy' : null
+      });
+    }
+    return out;
+  }
+
+  // ---- Fases para la línea de tiempo: oleadas en la fase de líneas y, después, lo que pasa ----
+  const waveAt = (n) => 65 + 30 * (n - 1);
+  function buildSegments(m) {
+    const segs = [];
+    const myDeaths = m.events.filter(e => e.ck && e.vi === m.me.i).map(e => e.g);
+    const myKills = m.events.filter(e => e.ck && (e.ki === m.me.i || (e.as || []).includes(m.me.i))).map(e => e.g);
+    const laneEnd = Math.min(LANE_END, m.dur);
+    if (laneEnd > 65) segs.push({ a: 0, b: 65, label: '', kind: 'start' });
+    for (let n = 1; waveAt(n) < laneEnd; n++) {
+      const a = waveAt(n), b = Math.min(waveAt(n + 1), laneEnd);
+      const died = myDeaths.some(g => g >= a && g < b), killed = myKills.some(g => g >= a && g < b);
+      segs.push({ a, b, label: 'O' + n, title: `Oleada ${n}`, kind: 'wave', wave: n, died, killed });
+    }
+    if (m.dur <= LANE_END) return segs;
+    // Después de la fase de líneas: un tramo por cada momento importante.
+    const moments = [];
+    for (const f of m.fights) if (f.b >= LANE_END) moments.push({ g: f.b, prio: f.obj ? 3 : 2, fight: f });
+    for (const e of m.events) {
+      if (e.g < LANE_END) continue;
+      if (e.obj && e.obj !== 'tower' && e.obj !== 'inhib') moments.push({ g: e.g, prio: 3, ev: e });
+      else if (e.obj) moments.push({ g: e.g, prio: 1, ev: e });
+      else if (e.ck && e.vi === m.me.i) moments.push({ g: e.g, prio: 2, death: e });
+    }
+    moments.sort((x, y) => x.g - y.g);
+    const groups = [];
+    for (const mo of moments) {
+      const last = groups[groups.length - 1];
+      if (last && mo.g - last.end <= 25) { last.items.push(mo); last.end = Math.max(last.end, mo.g); }
+      else groups.push({ items: [mo], end: mo.g });
+    }
+    let start = LANE_END;
+    for (const gr of groups) {
+      const best = gr.items.slice().sort((x, y) => y.prio - x.prio)[0];
+      let label, team = null, kind;
+      if (best.ev && best.prio === 3) {
+        const short = { dragon: 'Dragón', baron: 'Barón', herald: 'Heraldo', grubs: 'Larvas', atakhan: 'Atakhan' }[best.ev.obj] || 'Objetivo';
+        team = best.ev.team; label = `${short} ${team === 'ally' ? 'para ti' : 'rival'}`; kind = 'obj';
+      } else if (best.fight) {
+        const f = best.fight; team = f.team; label = f.label.replace('Escaramuza', 'Pelea').replace(' de equipo', ''); kind = 'fight';
+        if (f.obj) label = `Pelea y ${({ dragon: 'dragón', baron: 'barón', herald: 'heraldo', grubs: 'larvas', atakhan: 'Atakhan' })[f.obj.obj] || 'objetivo'}`;
+      } else if (best.death) {
+        team = 'enemy'; label = `Mueres${best.death.place ? ' en ' + best.death.place.toLowerCase() : ''}`; kind = 'death';
+      } else {
+        const towers = gr.items.filter(x => x.ev && (x.ev.obj === 'tower' || x.ev.obj === 'inhib'));
+        const ours = towers.filter(x => x.ev.team === 'ally').length, theirs = towers.length - ours;
+        team = ours >= theirs ? 'ally' : 'enemy';
+        const lane = (towers[0] && towers[0].ev.lane) || '';
+        label = ours >= theirs ? `Asedio${lane ? ' ' + lane : ''}` : `Pierdes torre${lane ? ' ' + lane : ''}`; kind = 'siege';
+      }
+      const end = Math.min(m.dur, gr.end + 4);
+      if (end - start < 4) { start = end; continue; }
+      segs.push({ a: start, b: end, label, title: label, kind, team, items: gr.items });
+      start = end;
+    }
+    if (m.dur - start > 4) segs.push({ a: start, b: m.dur, label: m.result || '', title: 'Hasta el final', kind: 'end', team: m.result === 'Victoria' ? 'ally' : m.result === 'Derrota' ? 'enemy' : null });
+    return segs;
+  }
+
+  // Objetivos de cada equipo conseguidos hasta el segundo g.
+  function objectivesAt(m, g) {
+    const r = { ally: { drakes: [], grubs: 0, herald: 0, baron: 0, towers: 0, inhib: 0, kills: 0 }, enemy: { drakes: [], grubs: 0, herald: 0, baron: 0, towers: 0, inhib: 0, kills: 0 } };
+    for (const e of m.events) {
+      if (e.g > g + 0.01) break;
+      if (e.ck) { r[e.team].kills++; continue; }
+      if (!e.obj || !e.team) continue;
+      const t = r[e.team];
+      if (e.obj === 'dragon') t.drakes.push(e.dtype); else if (e.obj === 'grubs') t.grubs++;
+      else if (e.obj === 'herald') t.herald++; else if (e.obj === 'baron') t.baron++;
+      else if (e.obj === 'tower') t.towers++; else if (e.obj === 'inhib') t.inhib++;
+    }
+    return r;
+  }
+
+  // Oro de un jugador en el segundo g (exacto con la línea de tiempo del cliente; si no, valor de sus objetos).
+  function goldOfAt(m, i, g) {
+    if (m.frames.length > 1 && m.byPid) {
+      const pid = Object.keys(m.byPid).find(k => m.byPid[k] === i);
+      if (pid != null) {
+        let k = 0;
+        while (k < m.frames.length - 2 && m.frames[k + 1].g <= g) k++;
+        const f0 = m.frames[k], f1 = m.frames[Math.min(k + 1, m.frames.length - 1)];
+        const a = (f0.pf[pid] || {}).totalGold, b = (f1.pf[pid] || {}).totalGold;
+        if (a != null) {
+          const t = f1.g > f0.g ? Math.min(1, Math.max(0, (g - f0.g) / (f1.g - f0.g))) : 0;
+          return a + ((b != null ? b : a) - a) * t;
+        }
+      }
+    }
+    const s = snapAt(m, g);
+    return s && s.p && s.p[i] ? itemsGold(s.p[i].it) : null;
+  }
+
   // Posiciones (del cliente, una por minuto) interpoladas al segundo g.
   function positionsAt(m, g) {
     if (!m.hasPositions) return [];
@@ -420,7 +558,7 @@ const Game = (() => {
     return out;
   }
 
-  return { load, snapAt, positionsAt, itemsGold, goldAt: goldDiffAt, invalidate: (c) => cache.delete(c) };
+  return { load, snapAt, positionsAt, itemsGold, goldAt: goldDiffAt, objectivesAt, goldOfAt, invalidate: (c) => cache.delete(c) };
 })();
 
 // ---- Piezas de interfaz compartidas por "Ver partida" y "Estadísticas" ----
@@ -471,11 +609,17 @@ function curveSvg(m) {
 //  Vista "Ver partida": vídeo + eventos + mapa + notas
 // ======================================================================
 app.views.partida = (() => {
-  let m = null, root = null, video = null, timer = null, keyHandler = null, unsub = null, vg = 0;
-  let tab = 'eventos', evFilter = store.get('evFiltro', 'mias'), clipIn = null, clipEnd = null, drawing = null, curEvent = -1;
-  const SPEEDS = [0.25, 0.5, 1, 2, 5];
+  let m = null, root = null, video = null, timer = null, keyHandler = null, unsub = null, vg = 0, onResize = null;
+  let tab = store.get('pvTab', 'eventos'), evFilter = store.get('evFiltro2', 'todos'), follow = store.get('seguir', true);
+  let clipIn = null, clipEnd = null, drawing = null, curItem = -1, lastInfoKey = '', items = [];
+  const SPEEDS = [0.25, 0.5, 1, 2, 5], LANE_END = 14 * 60;
+  const POSN = { TOP: 'Línea superior', JUNGLE: 'Jungla', MIDDLE: 'Línea central', BOTTOM: 'Tirador', UTILITY: 'Apoyo' };
+  const DRAKE_COLOR = { Fire: '#FF7A45', Water: '#4FC3F7', Earth: '#C49A6C', Air: '#B8D8F0', Hextech: '#5EC8D8', Chemtech: '#9BD84E', Elder: '#E5C060' };
+  const pct = (g) => (Math.min(m.dur, Math.max(0, g)) / Math.max(1, m.dur) * 100).toFixed(3) + '%';
+  const teamColor = (t) => t === 'ally' ? 'var(--ally)' : t === 'enemy' ? 'var(--enemy)' : 'var(--fog)';
+  const champ = (i, cls = 'sm') => i == null || !m.players[i] ? '' : champIcon(m.players[i].campeonId, cls + (m.players[i].equipo === m.myTeam ? '' : ' en'));
 
-  // Sin vídeo, la barra de tiempo mueve igualmente el mapa y los eventos.
+  // Sin vídeo, la línea de tiempo mueve igualmente el mapa, los eventos y el marcador.
   const gNow = () => video && m.video ? Math.max(0, m.sync.v2g(video.currentTime)) : vg;
   function seekG(g, play) {
     if (!video || !m.video) { vg = Math.min(m.dur, Math.max(0, g)); update(); return; }
@@ -491,16 +635,103 @@ app.views.partida = (() => {
     catch (e) { toast('No se pudo guardar la nota: ' + e.message); }
   }
 
+  // ---------- Lista de eventos (agrupada por fase, con peleas) ----------
+  function buildItems() {
+    const out = [];
+    const inFight = new Set();
+    for (const f of m.fights) for (const k of f.kills) inFight.add(k);
+    for (const f of m.fights) out.push({ g: f.a, type: 'fight', f, cat: 'peleas', mine: true });
+    for (const e of m.events) {
+      if (inFight.has(e) || e.kind === 'fase') continue;
+      let cat = 'otros';
+      if (e.ck && e.vi === m.me.i) cat = 'muertes';
+      else if (e.ck && (e.ki === m.me.i || (e.as || []).includes(m.me.i))) cat = 'asesinatos';
+      else if (e.obj) cat = 'objetivos';
+      else if (e.kind === 'asesinato' || e.kind === 'muerte') cat = e.kind === 'muerte' ? 'muertes' : 'asesinatos';
+      out.push({ g: e.g, type: 'ev', e, cat, mine: e.mine });
+    }
+    out.sort((a, b) => a.g - b.g);
+    out.forEach((x, i) => x.id = i);
+    return out;
+  }
+  const FILTERS = [['todos', 'Todos'], ['muertes', 'Muertes'], ['asesinatos', 'Asesinatos'], ['objetivos', 'Objetivos'], ['peleas', 'Peleas']];
+  const passes = (x) => evFilter === 'todos' ? true : x.cat === evFilter;
+  function itemHtml(x) {
+    if (x.type === 'fight') {
+      const f = x.f;
+      return `<button class="ev fight" data-it="${x.id}">
+        <span class="t num">${clock(f.a)}</span><span class="bar" style="background:#A78BFA"></span>
+        <span class="b"><span class="l"><b>${esc(f.label)}</b> <span class="num ${f.won >= f.lost ? 'pos' : 'neg'}">${f.won}–${f.lost}</span>
+          ${f.mine ? `<span class="kda num">tú <span class="pos">${f.me.k}</span>/<span class="neg">${f.me.d}</span>/${f.me.a}</span>` : '<span class="dimmer">sin ti</span>'}</span>
+          <span class="vs">${f.ally.map(i => champ(i)).join('')}<span class="dimmer">vs</span>${f.enemy.map(i => champ(i)).join('')}</span>
+          ${f.obj ? `<span class="p" style="color:${teamColor(f.obj.team)}">${esc(f.obj.label)}</span>` : ''}</span></button>`;
+    }
+    const e = x.e;
+    const icons = e.ck ? `${champ(e.ki)}${e.ki != null && e.vi != null ? '<span class="dimmer">›</span>' : ''}${champ(e.vi)}` : '';
+    return `<button class="ev ${x.mine ? '' : 'other'}" data-it="${x.id}" title="${esc(e.kindLabel)}">
+      <span class="t num">${clock(e.g)}</span><span class="bar" style="background:${e.color}"></span>
+      <span class="b"><span class="l">${esc(e.label)}</span>${e.place ? `<span class="p">${esc(e.place)}</span>` : ''}</span>
+      <span class="who">${icons}</span></button>`;
+  }
   function renderEvents() {
     const list = $('#ev-list', root);
-    const evs = m.events.filter(e => evFilter === 'todos' || e.mine);
-    list.innerHTML = evs.length ? evs.map(e => `<button class="ev" data-ev="${e.id}" title="${esc(e.kindLabel)}">
-        <span class="t">${clock(e.g)}</span>
-        <span class="b"><span class="l"><span class="dotk" style="background:${e.color}"></span><span>${esc(e.label)}</span></span>
-        ${e.place ? `<span class="p">${esc(e.place)}</span>` : ''}</span></button>`).join('')
-      : '<p class="dim" style="padding:8px">No hay eventos.</p>';
-    root.querySelectorAll('[data-evf]').forEach(b => b.classList.toggle('on', b.dataset.evf === evFilter));
-    curEvent = -1;
+    const counts = {};
+    for (const x of items) counts[x.cat] = (counts[x.cat] || 0) + 1;
+    $('#ev-filters', root).innerHTML = FILTERS.map(([k, n]) =>
+      `<button data-evf="${k}" class="${evFilter === k ? 'on' : ''}">${k === 'todos' ? '' : `<span class="sq cat-${k}"></span>`}${n}${k === 'todos' ? '' : ` <span class="num dimmer">${counts[k] || 0}</span>`}</button>`).join('');
+    const groups = [
+      ['Fase de líneas', 0, LANE_END, (() => { const n = Math.max(1, Math.ceil((Math.min(LANE_END, m.dur) - 65) / 30)); return `oleadas 1–${n}`; })()],
+      ['Medio juego', LANE_END, 25 * 60, '14:00–25:00'], ['Final', 25 * 60, Infinity, 'desde 25:00']];
+    let html = '';
+    for (const [name, a, b, sub] of groups) {
+      if (a >= m.dur) continue;
+      const its = items.filter(x => x.g >= a && x.g < b && passes(x));
+      html += `<div class="ev-group"><div class="ev-gh"><b>${name}</b><span class="dimmer">${sub}</span></div>${its.length ? its.map(itemHtml).join('') : '<p class="ev-none">Nada en esta fase.</p>'}</div>`;
+    }
+    list.innerHTML = html;
+    curItem = -1;
+  }
+
+  // ---------- Marcador de la partida en el momento actual ----------
+  function renderInfo(force) {
+    const box = $('#info', root);
+    if (!box || box.closest('.hidden')) return;
+    const g = gNow();
+    const snap = Game.snapAt(m, g);
+    const key = (snap ? snap.g : -1) + ':' + Math.floor(g / 5);
+    if (!force && key === lastInfoKey) return;
+    lastInfoKey = key;
+    const obj = Game.objectivesAt(m, g);
+    const team = (t) => {
+      const ps = m.players.filter(p => (p.equipo === m.myTeam) === (t === 'ally'));
+      const o = obj[t];
+      return `<div class="gi-team ${t}">
+        <div class="gi-h"><span class="tb" style="background:${teamColor(t)}"></span><b>${t === 'ally' ? 'Tu equipo' : 'Rivales'}</b>
+          <span class="drakes">${[0, 1, 2, 3].map(k => `<span class="dk" style="${o.drakes[k] ? `background:${DRAKE_COLOR[o.drakes[k]] || 'var(--gold)'};border-color:transparent` : ''}"></span>`).join('')}</span>
+          <span class="dimmer">larvas <b class="num">${o.grubs}</b></span><span class="dimmer">torres <b class="num">${o.towers}</b></span></div>
+        ${ps.map(p => {
+          const s = snap && snap.p ? snap.p[p.i] : null;
+          const opp = p.posicion ? m.players.find(x => x.equipo !== p.equipo && x.posicion === p.posicion) : null;
+          const gm = Game.goldOfAt(m, p.i, g), go = opp ? Game.goldOfAt(m, opp.i, g) : null;
+          const diff = gm != null && go != null ? Math.round((gm - go) / 50) * 50 : null;
+          const items = s ? (s.it || []).slice(0, 7) : [];
+          while (items.length < 7) items.push(0);
+          return `<div class="gi-row ${p.yo ? 'me' : ''}">
+            <span class="gi-champ">${champIcon(p.campeonId)}<span class="lvl num">${s ? s.lvl : ''}</span></span>
+            <span class="gi-sp">${(p.hechizos || []).filter(Boolean).slice(0, 2).map(h => icon(DD.spellImg(h), DD.spellName(h), 'xs')).join('')}</span>
+            <span class="gi-name"><b>${esc(p.nombre || DD.champName(p.campeonId))}</b><small>${esc(DD.champName(p.campeonId))}${POSN[p.posicion] ? ', ' + POSN[p.posicion].toLowerCase() : ''}</small></span>
+            <span class="gi-items">${items.map(id => id ? itemIcon(id, 'xs') : '<span class="slot"></span>').join('')}</span>
+            <span class="gi-kda"><b class="num">${s ? `${s.k}/<span class="neg">${s.d}</span>/${s.a}` : '—'}</b>
+              <small class="num ${diff == null ? '' : diff > 0 ? 'pos' : diff < 0 ? 'neg' : ''}">${diff == null ? '' : diff === 0 ? 'igualado' : `${num(Math.abs(diff))} ${diff > 0 ? 'por delante' : 'por detrás'}`}</small></span>
+          </div>`;
+        }).join('')}
+      </div>`;
+    };
+    box.innerHTML = `<p class="gi-note">A las <b class="num">${clock(g)}</b>${m.gold.exact ? '' : '. El oro es el valor de los objetos'}.</p>${team('ally')}${team('enemy')}
+      <div class="gi-phases"><div class="ev-gh"><b>Tus fases</b><span class="dimmer">clic para ir al final</span></div>
+      <table class="t sm"><thead><tr><th scope="col">Fase</th><th scope="col" class="r">Súbd./min</th><th scope="col" class="r">K/D/A</th><th scope="col" class="r">Dif. oro</th></tr></thead>
+      <tbody>${m.phases.map(p => `<tr data-g="${p.b}"><th scope="row">${p.name}</th><td class="r num">${num(p.csMin, 1)}</td><td class="r num">${p.k}/${p.d}/${p.as}</td>
+        <td class="r num ${p.goldDiff >= 0 ? 'pos' : 'neg'}">${p.goldDiff >= 0 ? '+' : '−'}${num(Math.abs(p.goldDiff))}</td></tr>`).join('')}</tbody></table></div>`;
   }
 
   function renderNotes(editing) {
@@ -517,13 +748,13 @@ app.views.partida = (() => {
           <span class="meta"><span class="num">${clock(n.ini)}${n.fin != null ? ' – ' + clock(n.fin) : ''}${n.fin != null ? ' <span class="dimmer">clip</span>' : ''}${n.dibujo ? ' <span class="dimmer">dibujo</span>' : ''}</span><span class="del" data-delnote="${esc(n.id)}" role="button" tabindex="0">Borrar</span></span>
           ${n.texto ? `<span>${esc(n.texto)}</span>` : ''}
           ${n.dibujo ? `<img src="${n.dibujo}" alt="Dibujo de la nota">` : ''}
-        </button>`).join('') : (editing ? '' : '<p class="dim" style="padding:4px 10px">Pausa en un momento importante y añade una nota, marca un clip o dibuja sobre el vídeo.</p>'));
+        </button>`).join('') : (editing ? '' : '<p class="ev-none">Pausa en un momento importante y añade una nota, marca un clip (teclas I y O) o dibuja sobre el vídeo.</p>'));
     if (editing) {
       const ta = $('#note-text', root); ta.focus();
       $('#note-save', root).onclick = async () => {
         editing.texto = ta.value.trim();
         if (!m.notas.includes(editing)) m.notas.push(editing);
-        await saveNotes(); renderNotes(); renderScrub();
+        await saveNotes(); renderNotes(); renderTimeline();
       };
       $('#note-cancel', root).onclick = () => renderNotes();
     } else {
@@ -532,23 +763,71 @@ app.views.partida = (() => {
   }
 
   function openTab(t) {
-    tab = t;
+    tab = t; store.set('pvTab', t);
     root.querySelectorAll('[data-tab]').forEach(b => { b.classList.toggle('on', b.dataset.tab === t); b.setAttribute('aria-selected', b.dataset.tab === t); });
-    $('#tab-eventos', root).classList.toggle('hidden', t !== 'eventos');
-    $('#tab-notas', root).classList.toggle('hidden', t !== 'notas');
+    for (const k of ['eventos', 'partida', 'mapa', 'notas']) $('#tab-' + k, root).classList.toggle('hidden', t !== k);
+    if (t === 'partida') renderInfo(true);
+    if (t === 'mapa') renderMap(gNow());
+    if (t === 'eventos') { curItem = -1; update(); }
   }
 
-  function renderScrub() {
-    const marks = m.events.filter(e => e.mine && e.kind !== 'otro' && e.kind !== 'fase')
-      .map(e => `<span class="mark" style="left:${(e.g / m.dur * 100).toFixed(2)}%;background:${e.color}" title="${clock(e.g)} ${esc(e.label)}"></span>`).join('');
-    const clips = m.notas.filter(n => n.fin != null).map(n => `<span class="clip" style="left:${(n.ini / m.dur * 100).toFixed(2)}%;width:${((n.fin - n.ini) / m.dur * 100).toFixed(2)}%"></span>`).join('');
-    $('#scrub-marks', root).innerHTML = marks;
-    $('#scrub-clips', root).innerHTML = clips;
+  // ---------- Línea de tiempo: fases, eventos y oro ----------
+  function renderTimeline() {
+    // Oleadas: "O7" si cabe, solo el número si va justo, nada si no cabe.
+    const tlw = ($('#tl', root) || {}).clientWidth || 1200;
+    const perWave = tlw * 30 / Math.max(1, m.dur);
+    const segs = m.segments.map((s, i) => {
+      const cls = s.kind === 'wave' ? `wave ${s.died ? 'bad' : s.killed ? 'good' : ''}` : s.kind === 'start' ? 'start' : `ph ${s.team || ''}`;
+      const label = s.kind === 'wave' ? (perWave >= 30 ? s.label : perWave >= 15 ? String(s.wave) : '') : s.label;
+      return `<span class="seg-c ${cls}" data-seg="${i}" style="left:${pct(s.a)};width:calc(${pct(s.b)} - ${pct(s.a)})"><span>${esc(label)}</span></span>`;
+    }).join('');
+    $('#tl-phases', root).innerHTML = segs;
+    // Eventos: muertes y asesinatos sueltos (flechas), peleas (cajas con tu K/D/A), objetivos (rombos) y clips.
+    const inFight = new Set();
+    for (const f of m.fights) for (const k of f.kills) inFight.add(k);
+    let marks = '';
+    m.notas.filter(n => n.fin != null).forEach(n => { marks += `<span class="clipr" style="left:${pct(n.ini)};width:calc(${pct(n.fin)} - ${pct(n.ini)})"></span>`; });
+    m.events.forEach((e, i) => {
+      if (inFight.has(e)) return;
+      if (e.ck && e.vi === m.me.i) marks += `<span class="mk arrow neg" data-mev="${i}" style="left:${pct(e.g)}">${ico('skull', 13)}</span>`;
+      else if (e.ck && e.ki === m.me.i) marks += `<span class="mk arrow pos" data-mev="${i}" style="left:${pct(e.g)}">${ico('swords', 13)}</span>`;
+      else if (e.ck && (e.as || []).includes(m.me.i)) marks += `<span class="mk dot pos" data-mev="${i}" style="left:${pct(e.g)}"></span>`;
+      else if (e.obj && e.obj !== 'tower' && e.obj !== 'inhib') marks += `<span class="mk dia" data-mev="${i}" style="left:${pct(e.g)};background:${e.team === 'ally' ? 'var(--gold)' : 'var(--enemy)'}"></span>`;
+      else if (e.obj) marks += `<span class="mk tw" data-mev="${i}" style="left:${pct(e.g)};background:${teamColor(e.team)}"></span>`;
+    });
+    m.fights.forEach((f, i) => {
+      marks += `<span class="mk fbox ${f.mine ? '' : 'other'}" data-mf="${i}" style="left:${pct((f.a + f.b) / 2)}">
+        ${f.obj ? `<span class="fobj" style="color:${f.obj.team === 'ally' ? 'var(--gold)' : 'var(--enemy)'}">obj</span>` : ''}
+        <span class="fk num">${f.mine ? `<span class="pos">${f.me.k}</span>/<span class="neg">${f.me.d}</span>/${f.me.a}` : `${f.won}–${f.lost}`}</span></span>
+        <span class="fspan" style="left:${pct(f.a)};width:calc(${pct(f.b)} - ${pct(f.a)})"></span>`;
+    });
+    $('#tl-events', root).innerHTML = marks;
+    $('#tl-gold', root).innerHTML = curveSvg(m);
+  }
+
+  function tipHtml(el) {
+    if (el.dataset.seg != null) {
+      const s = m.segments[+el.dataset.seg];
+      if (s.kind === 'wave') return `<span class="num dimmer">${clock(s.a)}</span> <b>Oleada ${s.wave}</b>${s.died ? ' <span class="neg">mueres</span>' : ''}${s.killed ? ' <span class="pos">matas o ayudas</span>' : ''}`;
+      if (s.kind === 'start') return `<b>Antes de los súbditos</b>`;
+      const lines = (s.items || []).map(x => x.fight ? x.fight.label : x.ev ? x.ev.label : x.death ? x.death.label : '').filter(Boolean);
+      return `<span class="num dimmer">${clock(s.a)}–${clock(s.b)}</span> <b style="color:${teamColor(s.team)}">${esc(s.title || s.label)}</b>${lines.length ? `<span class="tip-l">${lines.map(esc).join('<br>')}</span>` : ''}`;
+    }
+    if (el.dataset.mf != null) {
+      const f = m.fights[+el.dataset.mf];
+      return `<span class="num dimmer">${clock(f.a)}</span> <b>${esc(f.label)}</b> <span class="num ${f.won >= f.lost ? 'pos' : 'neg'}">${f.won}–${f.lost}</span>
+        <span class="tip-row"><span class="dimmer">tu equipo</span>${f.ally.map(i => champ(i)).join('')}</span>
+        <span class="tip-row"><span class="dimmer">rivales</span>${f.enemy.map(i => champ(i)).join('')}</span>
+        ${f.mine ? `<span class="tip-l">Tú: ${f.me.k} asesinatos, ${f.me.d} muertes, ${f.me.a} asistencias</span>` : ''}
+        ${f.obj ? `<span class="tip-l" style="color:${teamColor(f.obj.team)}">${esc(f.obj.label)}</span>` : ''}`;
+    }
+    const e = m.events[+el.dataset.mev];
+    return `<span class="num dimmer">${clock(e.g)}</span> <b>${esc(e.label)}</b>${e.place ? ` <span class="dimmer">${esc(e.place)}</span>` : ''}${e.ck ? `<span class="tip-row">${champ(e.ki)}<span class="dimmer">›</span>${champ(e.vi)}</span>` : ''}`;
   }
 
   function renderMap(g) {
     const box = $('#map-champs', root);
-    if (!box) return;
+    if (!box || box.closest('.hidden')) return;
     const pos = Game.positionsAt(m, g);
     const snap = Game.snapAt(m, g);
     box.innerHTML = pos.map(p => {
@@ -561,32 +840,43 @@ app.views.partida = (() => {
     $('#map-time', root).textContent = clock(g);
   }
 
+  function renderTopState(g) {
+    const o = Game.objectivesAt(m, g);
+    const dk = (list) => [0, 1, 2, 3].map(k => `<span class="dk" title="${list[k] ? 'Dragón ' + (DRAG_NAME[list[k]] || '') : ''}" style="${list[k] ? `background:${DRAKE_COLOR[list[k]] || 'var(--gold)'};border-color:transparent` : ''}"></span>`).join('');
+    const v = m.gold.series.length > 1 ? Game.goldAt(m, g) : null;
+    $('#top-state', root).innerHTML = `
+      <span class="ts" title="Dragones de cada equipo"><span class="drakes">${dk(o.ally.drakes)}</span><span class="dimmer">vs</span><span class="drakes">${dk(o.enemy.drakes)}</span></span>
+      <span class="ts" title="Asesinatos de cada equipo"><span class="dimmer">asesinatos</span><b class="num pos">${o.ally.kills}</b><span class="dimmer">–</span><b class="num neg">${o.enemy.kills}</b></span>
+      <span class="ts" title="Torres derribadas por cada equipo"><span class="dimmer">torres</span><b class="num pos">${o.ally.towers}</b><span class="dimmer">–</span><b class="num neg">${o.enemy.towers}</b></span>
+      ${v != null ? `<span class="ts" title="${esc(m.gold.vsRival ? 'Tu oro menos el de ' + DD.champName(m.rival.campeonId) : 'Oro de tu equipo menos el del rival')}"><span class="dimmer">oro</span><b class="num ${v >= 0 ? 'pos' : 'neg'}">${v >= 0 ? '+' : '−'}${num(Math.abs(Math.round(v)))}</b></span>` : ''}`;
+  }
+  const DRAG_NAME = { Fire: 'infernal', Water: 'oceánico', Earth: 'de montaña', Air: 'de nubes', Hextech: 'hextech', Chemtech: 'quimtech', Elder: 'ancestral' };
+
+  let lastTopKey = '';
   function update() {
     if (!root || !m) return;
     const g = gNow();
-    const pct = Math.min(100, g / Math.max(1, m.dur) * 100);
-    $('#scrub-future', root).style.left = pct + '%';
-    $('#scrub-head', root).style.left = pct + '%';
-    $('#scrub', root).setAttribute('aria-valuenow', Math.round(g));
+    const p = pct(g);
+    $('#tl-head', root).style.left = p;
+    $('#tl-future', root).style.left = p;
+    $('#tl', root).setAttribute('aria-valuenow', Math.round(g));
     $('#clock', root).textContent = clock(g);
-    const gn = $('#goldnow', root);
-    if (gn && m.gold.series.length > 1) {
-      const v = Game.goldAt(m, g);
-      gn.innerHTML = `Oro <span class="num ${v >= 0 ? 'pos' : 'neg'}">${v >= 0 ? '+' : '−'}${num(Math.abs(v))}</span>`;
-    }
-    // Evento actual (el último que ya ha pasado) resaltado en la lista.
+    const tk = Math.floor(g);
+    if (tk + '' !== lastTopKey) { lastTopKey = tk + ''; renderTopState(g); }
+    // Elemento actual de la lista (el último que ya ha pasado).
     let cur = -1;
-    for (const e of m.events) { if (e.g <= g + 0.5) cur = e.id; else break; }
-    if (cur !== curEvent) {
-      curEvent = cur;
+    for (const x of items) { if (x.g <= g + 0.5) { if (passes(x)) cur = x.id; } else break; }
+    if (cur !== curItem) {
+      curItem = cur;
       root.querySelectorAll('.ev.cur').forEach(x => x.classList.remove('cur'));
-      const el = root.querySelector(`[data-ev="${cur}"]`);
-      if (el) el.classList.add('cur');
-      const e = m.events.find(x => x.id === cur);
-      $('#badge', root).innerHTML = e ? `<span class="num">${clock(e.g)}</span><span>${esc(e.label)}</span>` : '';
-      $('#badge', root).classList.toggle('hidden', !e);
+      const el = root.querySelector(`[data-it="${cur}"]`);
+      if (el) {
+        el.classList.add('cur');
+        if (follow && tab === 'eventos') el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      }
     }
-    renderMap(g);
+    if (tab === 'partida') renderInfo();
+    if (tab === 'mapa') renderMap(g);
     if (clipEnd != null && g >= clipEnd) { if (video) video.pause(); clipEnd = null; }
     const nn = $('#note-new-t', root);
     if (nn) nn.textContent = clock(g);
@@ -599,7 +889,7 @@ app.views.partida = (() => {
     const busy = conv.active(id);
     return `<div class="noplay" id="noplay"><h2>${busy ? 'Convirtiendo el replay en vídeo' : 'Esta partida todavía no tiene vídeo'}</h2>
       <p>${busy ? 'LoL abrirá el replay y el programa lo grabará siguiendo a tu campeón. Puedes seguir mirando los datos mientras tanto.' :
-        esc(m.d.errorVideo || 'Ya tienes sus datos. Si LoL aún guarda el replay, puedes convertirlo en vídeo y verlo aquí con todo sincronizado.')}</p>
+        esc(m.d.errorVideo || 'Ya tienes sus datos: mueve la línea de tiempo para ver el marcador, el mapa y los eventos de cada momento. Si LoL aún guarda el replay, puedes convertirlo en vídeo.')}</p>
       ${busy ? conv.html(id) : `<button class="btn primary" id="btn-convert">${ico('film', 16)}Convertir a vídeo</button>${conv.html(id)}`}</div>`;
   }
 
@@ -613,9 +903,9 @@ app.views.partida = (() => {
     const r = c.getBoundingClientRect();
     c.width = Math.round(r.width * devicePixelRatio); c.height = Math.round(r.height * devicePixelRatio);
     const ctx = c.getContext('2d');
-    ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.lineWidth = 6 * devicePixelRatio; ctx.strokeStyle = '#38D1BF';
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.lineWidth = 6 * devicePixelRatio; ctx.strokeStyle = '#E5C060';
     drawing = { ctx, down: false };
-    c.classList.remove('hidden'); c.classList.add('drawing');
+    c.classList.add('drawing');
     $('#drawbar', root).classList.remove('hidden');
     $('#btn-draw', root).classList.add('on');
     const pt = (ev) => { const b = c.getBoundingClientRect(); return [(ev.clientX - b.left) * devicePixelRatio, (ev.clientY - b.top) * devicePixelRatio]; };
@@ -631,98 +921,115 @@ app.views.partida = (() => {
     $('#btn-draw', root).classList.remove('on');
     drawing = null;
   }
+  function clipMark(which) {
+    const b = $('#btn-clip', root), t = $('#clip-t', root);
+    if (which === 'in' || (which == null && clipIn == null)) {
+      clipIn = Math.round(gNow()); t.textContent = `Fin del clip (desde ${clock(clipIn)})`; t.classList.remove('sr'); b.classList.add('on');
+      return;
+    }
+    if (clipIn == null) return;
+    const end = Math.round(gNow());
+    const ini = Math.min(clipIn, end), fin = Math.max(clipIn, end);
+    clipIn = null; t.textContent = 'Clip'; t.classList.add('sr'); b.classList.remove('on');
+    if (fin - ini < 1) return;
+    if (video) video.pause();
+    openTab('notas'); renderNotes({ id: 'n' + Date.now(), ini, fin, texto: '' });
+  }
 
   return {
     async enter(r, carpeta) {
       root = r;
       if (!carpeta) { root.innerHTML = `<div class="empty"><span class="e-ico">${ico('square-play', 26)}</span><h2>Elige una partida</h2><p>Abre una partida desde tu biblioteca para verla aquí.</p><div class="e-acts"><a class="btn primary" href="#/biblioteca">${ico('library-big', 16)}Ir a tus partidas</a></div></div>`; return; }
-      root.innerHTML = '<p class="dim">Cargando la partida…</p>';
+      root.innerHTML = '<p class="dim" style="padding:28px 40px">Cargando la partida…</p>';
       m = await Game.load(carpeta);
+      root.classList.add('full');
+      items = buildItems();
       const speed = store.get('velocidad', 1);
-      const rivalName = m.rival ? DD.champName(m.rival.campeonId) : '';
-      root.innerHTML = `${matchHeader(m)}
-      <div class="watch">
-        <div class="col-main">
-          <div>
-          <section class="player">
-            <div class="stage" id="stage">
+      const last = Game.snapAt(m, m.dur);
+      const mp = last && last.p ? last.p[m.me.i] : null;
+      const date = m.d.creado ? new Date(m.d.creado).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' }) : '';
+      const win = m.result === 'Victoria', loss = m.result === 'Derrota';
+      const name = `${DD.champName(m.me.campeonId)}${m.rival ? ' vs ' + DD.champName(m.rival.campeonId) : ''}${m.d.creado ? ' ' + String(m.d.creado).slice(0, 10) : ''}`;
+      root.innerHTML = `<div class="pv">
+        <header class="pv-top">
+          <a class="btn ghost sm back" href="#/biblioteca">${ico('chevron-left', 16)}Partidas</a>
+          <span class="pv-title">${champIcon(m.me.campeonId, 'sm round blue')}<b>${esc(DD.champName(m.me.campeonId))}</b>${m.rival ? `<span class="dimmer">vs</span>${champIcon(m.rival.campeonId, 'sm round red')}<b>${esc(DD.champName(m.rival.campeonId))}</b>` : ''}
+            ${win || loss ? `<span class="res ${win ? 'win' : 'loss'}">${esc(m.result)}</span>` : ''}</span>
+          ${meta([esc(POSN[m.me.posicion] || ''), esc(modo(m.mode)), mp ? `<span class="num">${mp.k}/${mp.d}/${mp.a}</span>` : '', esc(date)], 'meta pv-meta')}
+          <span class="top-state" id="top-state"></span>
+        </header>
+        <div class="pv-main">
+          <section class="pv-player">
+            <div class="stage" id="stage"><div class="frame" id="frame">
               ${m.video ? `<video id="video" src="${esc(m.video)}" preload="auto"></video>` : noVideo()}
               <img id="overlay" class="overlay-img hidden" alt="">
               <canvas id="canvas" class="hidden" aria-label="Zona de dibujo"></canvas>
-              <span id="badge" class="badge hidden"></span>
               <div id="drawbar" class="drawbar hidden">
+                <button class="btn ghost icon sm" data-color="#E5C060" title="Oro"><span class="swatch" style="background:#E5C060"></span><span class="sr">Oro</span></button>
                 <button class="btn ghost icon sm" data-color="#ECEDEF" title="Blanco"><span class="swatch" style="background:#ECEDEF"></span><span class="sr">Blanco</span></button>
                 <button class="btn ghost icon sm" data-color="#5EA0FF" title="Azul"><span class="swatch" style="background:#5EA0FF"></span><span class="sr">Azul</span></button>
                 <button class="btn ghost icon sm" data-color="#FF6B6B" title="Coral"><span class="swatch" style="background:#FF6B6B"></span><span class="sr">Coral</span></button>
-                <button class="btn ghost icon sm" data-color="#E5C060" title="Oro"><span class="swatch" style="background:#E5C060"></span><span class="sr">Oro</span></button>
                 <button class="btn ghost sm" id="draw-clear">${ico('eraser', 15)}Borrar</button><button class="btn primary sm" id="draw-save">${ico('check', 15)}Guardar</button><button class="btn ghost sm" id="draw-cancel">Cancelar</button>
               </div>
-            </div>
-            <div class="curve" id="scrub" role="slider" tabindex="0" aria-label="Línea de tiempo" aria-valuemin="0" aria-valuemax="${Math.round(m.dur)}" aria-valuenow="0">
-              <div class="lane" id="scrub-marks"></div>
-              <div id="scrub-clips"></div>
-              ${curveSvg(m)}
-              <div class="future" id="scrub-future"></div>
-              <div class="head" id="scrub-head"></div>
-              <div class="hover-t hidden" id="scrub-hover"></div>
-            </div>
-            ${m.video ? '' : `<div class="ctrl">
-              <div class="group"><span class="clock"><b class="num" id="clock">00:00</b> / <span class="num">${clock(m.dur)}</span></span>
-                <span class="goldnow" id="goldnow"></span></div>
-              <span class="hint">Mueve la barra para ver el mapa y los eventos de cada momento</span>
-              <div class="group">${m.d.idPartida ? `<button class="btn ghost icon" id="btn-rofl" title="Guardar el replay de LoL (.rofl)">${ico('file-down', 18)}<span class="sr">Guardar replay</span></button>` : ''}</div>
-            </div>`}
-            <div class="ctrl ${m.video ? '' : 'hidden'}">
+            </div></div>
+            <div class="pv-ctrl">
               <div class="group">
-                <button class="btn ghost icon" id="btn-play" aria-label="Reproducir">${ico('play', 20)}</button>
-                <span class="clock"><b class="num" ${m.video ? 'id="clock"' : ''}>00:00</b> / <span class="num">${clock(m.dur)}</span></span>
-                <button class="btn ghost icon" id="btn-mute" aria-label="Silenciar">${ico('volume-2', 19)}</button>
-                <input class="vol" id="vol" type="range" min="0" max="1" step="0.05" value="${store.get('volumen', 0.8)}" aria-label="Volumen">
-                <span class="goldnow" ${m.video ? 'id="goldnow"' : ''} title="${esc(m.gold.vsRival ? 'Tu oro menos el de ' + rivalName : 'Oro de tu equipo menos el del rival')}"></span>
+                ${m.video ? `<button class="btn ghost icon" id="btn-back" title="Atrás 5 s (←)">${ico('rotate-ccw', 17)}<span class="sr">Atrás 5 segundos</span></button>
+                <button class="btn play" id="btn-play" title="Reproducir o pausar (espacio)" aria-label="Reproducir">${ico('play', 18)}</button>
+                <button class="btn ghost icon" id="btn-fwd" title="Adelante 5 s (→)">${ico('rotate-cw', 17)}<span class="sr">Adelante 5 segundos</span></button>
+                <button class="btn ghost icon" id="btn-mute" title="Silenciar">${ico('volume-2', 18)}<span class="sr">Silenciar</span></button>
+                <input class="vol" id="vol" type="range" min="0" max="1" step="0.05" value="${store.get('volumen', 0.8)}" aria-label="Volumen">` :
+                `<span class="hint">Sin vídeo: mueve la línea de tiempo para recorrer la partida</span>`}
               </div>
-              <div class="seg" role="group" aria-label="Velocidad">${SPEEDS.map(s => `<button data-speed="${s}" class="${s === speed ? 'on' : ''}">${String(s).replace('.', ',')}×</button>`).join('')}</div>
               <div class="group">
-                <button class="btn ghost icon" id="btn-clip" style="width:auto;min-width:36px;padding:0 9px" title="Marca el inicio y luego el final de un clip">${ico('scissors', 18)}<span id="clip-t" class="sr">Clip</span></button>
-                <button class="btn ghost icon" id="btn-draw" title="Pausa y dibuja sobre el vídeo">${ico('pen-line', 18)}<span class="sr">Dibujar</span></button>
-                <button class="btn ghost icon" id="btn-save" title="Guardar vídeo (MP4)">${ico('download', 18)}<span class="sr">Guardar vídeo</span></button>
-                ${m.d.idPartida && m.video ? `<button class="btn ghost icon" id="btn-rofl" title="Guardar el replay de LoL (.rofl)">${ico('file-down', 18)}<span class="sr">Guardar replay</span></button>` : ''}
-                <button class="btn ghost icon" id="btn-full" title="Pantalla completa">${ico('maximize', 18)}<span class="sr">Pantalla completa</span></button>
+                <span class="clock" title="Reloj de la partida"><b class="num" id="clock">00:00</b> / <span class="num">${clock(m.dur)}</span></span>
+                ${m.video ? `<label class="sr" for="speed">Velocidad</label><select id="speed" class="speed">${SPEEDS.map(s => `<option value="${s}" ${s === speed ? 'selected' : ''}>${String(s).replace('.', ',')}×</option>`).join('')}</select>
+                <button class="btn ghost" id="btn-clip" title="Clip: marca inicio y fin (teclas I y O)">${ico('scissors', 17)}<span id="clip-t" class="sr">Clip</span></button>
+                <button class="btn ghost icon" id="btn-draw" title="Dibujar sobre el vídeo">${ico('pen-line', 17)}<span class="sr">Dibujar</span></button>
+                <button class="btn ghost icon" id="btn-save" title="Guardar vídeo (MP4)">${ico('download', 17)}<span class="sr">Guardar vídeo</span></button>` : ''}
+                ${m.d.idPartida ? `<button class="btn ghost icon" id="btn-rofl" title="Guardar el replay de LoL (.rofl)">${ico('file-down', 17)}<span class="sr">Guardar replay</span></button>` : ''}
+                ${m.video ? `<button class="btn ghost icon" id="btn-full" title="Pantalla completa">${ico('maximize', 17)}<span class="sr">Pantalla completa</span></button>` : ''}
               </div>
             </div>
           </section>
-          <p class="dim" style="font-size:12.5px;margin:10px 4px 0">La barra de tiempo dibuja la diferencia de oro ${m.gold.vsRival ? 'con ' + esc(rivalName) : 'entre equipos'}: por encima de la línea vas por delante. Los puntos son tus momentos clave.</p>
-          </div>
-          <section>
-            <div class="section-head"><h2>Tus fases</h2><span class="dim">Haz clic para ir al final de cada fase</span></div>
-            <div class="tbl-wrap"><table class="t">
-              <thead><tr><th scope="col">Fase</th><th scope="col">Tiempo</th><th scope="col" class="r">Súbd./min</th><th scope="col" class="r">K / D / A</th><th scope="col" class="r">Dif. oro</th>${m.rival ? '<th scope="col" class="r">Dif. súbd.</th>' : ''}</tr></thead>
-              <tbody>${m.phases.map(p => `<tr data-g="${p.b}"><th scope="row">${p.name}</th><td class="num">${clock(p.a)} – ${clock(p.b)}</td><td class="r num">${num(p.csMin, 1)}</td><td class="r num">${p.k} / ${p.d} / ${p.as}</td>
-                <td class="r num ${p.goldDiff >= 0 ? 'pos' : 'neg'}">${p.goldDiff >= 0 ? '+' : '−'}${num(Math.abs(p.goldDiff))}</td>${m.rival ? `<td class="r num ${p.csDiff >= 0 ? 'pos' : 'neg'}">${p.csDiff == null ? '—' : (p.csDiff >= 0 ? '+' : '−') + Math.abs(p.csDiff)}</td>` : ''}</tr>`).join('')}</tbody>
-            </table></div>
-          </section>
+          <aside class="pv-side">
+            <div class="tabs-text pv-tabs" role="tablist" aria-label="Panel">
+              <button role="tab" data-tab="eventos">Eventos</button><button role="tab" data-tab="partida">Partida</button><button role="tab" data-tab="mapa">Mapa</button><button role="tab" data-tab="notas">Notas</button>
+            </div>
+            <div class="pv-panel" id="tab-eventos">
+              <div class="ev-head"><span class="dim">Eventos en orden</span><button class="btn ghost sm ${follow ? 'on' : ''}" id="btn-follow" title="La lista sigue al vídeo">Seguir</button></div>
+              <div class="chips" id="ev-filters" role="group" aria-label="Qué eventos"></div>
+              <div class="pv-scroll" id="ev-list"></div>
+            </div>
+            <div class="pv-panel hidden" id="tab-partida"><div class="pv-scroll" id="info"></div></div>
+            <div class="pv-panel hidden" id="tab-mapa"><div class="pv-scroll">
+              <div class="section-head" style="margin:4px 0 10px"><h2>Posiciones</h2><span class="dim num" id="map-time">00:00</span></div>
+              <div class="minimap"><img class="map" src="${esc(DD.mapImg())}" alt="Mapa de la Grieta del Invocador" onerror="this.remove()"><div id="map-champs"></div>
+                ${m.hasPositions ? '' : '<span class="msg">Las posiciones las da el cliente de LoL al acabar la partida; esta vez no llegaron.</span>'}</div>
+              <div class="legend"><span><span class="dot" style="background:var(--ally)"></span>Tu equipo</span><span><span class="dot" style="background:var(--enemy)"></span>Rivales</span><span>Posición aproximada, una vez por minuto</span></div>
+            </div></div>
+            <div class="pv-panel hidden" id="tab-notas"><div class="pv-scroll" id="notes"></div></div>
+          </aside>
         </div>
-        <aside class="col-side">
-          <section>
-            <div class="section-head" style="margin-bottom:10px"><h2>Mapa</h2><span class="dim num" id="map-time">00:00</span></div>
-            <div class="minimap"><img class="map" src="${esc(DD.mapImg())}" alt="Mapa de la Grieta del Invocador" onerror="this.remove()"><div id="map-champs"></div>
-              ${m.hasPositions ? '' : '<span class="msg">Las posiciones las da el cliente de LoL al acabar la partida; esta vez no llegaron.</span>'}</div>
-            <div class="legend"><span><span class="dot" style="background:var(--ally)"></span>Tu equipo</span><span><span class="dot" style="background:var(--enemy)"></span>Rivales</span><span>Posición aproximada, una vez por minuto</span></div>
-          </section>
-          <section>
-            <div class="tabs-text" role="tablist" aria-label="Panel">
-              <button role="tab" data-tab="eventos">Eventos</button><button role="tab" data-tab="notas">Notas</button>
-            </div>
-            <div id="tab-eventos">
-              <div class="filters" role="group" aria-label="Qué eventos"><button data-evf="mias">Míos y objetivos</button><button data-evf="todos">Todos</button></div>
-              <div class="list" id="ev-list"></div>
-            </div>
-            <div id="tab-notas" class="hidden"><div class="list" id="notes"></div></div>
-          </section>
-        </aside>
+        <section class="pv-tl" aria-label="Línea de tiempo">
+          <div class="tl-labels"><span>fases</span><span>eventos</span><span title="${esc(m.gold.vsRival ? 'Diferencia de oro con ' + DD.champName(m.rival.campeonId) : 'Diferencia de oro entre equipos')}">oro</span></div>
+          <div class="tl" id="tl" role="slider" tabindex="0" aria-label="Línea de tiempo" aria-valuemin="0" aria-valuemax="${Math.round(m.dur)}" aria-valuenow="0">
+            <div class="tl-row phases" id="tl-phases"></div>
+            <div class="tl-row events" id="tl-events"></div>
+            <div class="tl-row gold" id="tl-gold"></div>
+            <div class="tl-future" id="tl-future"></div>
+            <div class="tl-head" id="tl-head"></div>
+            <div class="tl-hover hidden" id="tl-hover"><span id="tl-hover-t"></span></div>
+            <div class="tl-tip hidden" id="tl-tip"></div>
+          </div>
+        </section>
       </div>`;
 
       video = $('#video', root);
-      renderEvents(); renderNotes(); renderScrub(); openTab(tab);
+      renderEvents(); renderNotes(); renderTimeline(); openTab(tab);
+      let rt = null;
+      onResize = () => { clearTimeout(rt); rt = setTimeout(() => { if (root && m) renderTimeline(); }, 150); };
+      window.addEventListener('resize', onResize);
 
       const wireNoVideo = () => {
         const b = $('#btn-convert', root);
@@ -737,21 +1044,21 @@ app.views.partida = (() => {
         if (box) { box.outerHTML = noVideo(); wireNoVideo(); }
       });
       const saveBtn = $('#btn-save', root), roflBtn = $('#btn-rofl', root);
-      const name = `${DD.champName(m.me.campeonId)}${m.rival ? ' vs ' + DD.champName(m.rival.campeonId) : ''}${m.d.creado ? ' ' + String(m.d.creado).slice(0, 10) : ''}`;
-      if (saveBtn) { saveBtn.disabled = !m.video; saveBtn.onclick = () => exportFile(m.carpeta, 'partida.mp4', name); }
+      if (saveBtn) saveBtn.onclick = () => exportFile(m.carpeta, 'partida.mp4', name);
       if (roflBtn) roflBtn.onclick = () => exportFile(m.carpeta, 'partida.rofl', name);
 
       root.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => openTab(b.dataset.tab));
-      root.querySelectorAll('[data-evf]').forEach(b => b.onclick = () => { evFilter = b.dataset.evf; store.set('evFiltro', evFilter); renderEvents(); update(); });
-      $('#ev-list', root).onclick = (e) => { const b = e.target.closest('[data-ev]'); if (b) { const ev = m.events[+b.dataset.ev]; seekG(Math.max(0, ev.g - 5), true); } };
-      root.querySelectorAll('tr[data-g]').forEach(tr => tr.onclick = () => seekG(+tr.dataset.g, false));
+      $('#ev-filters', root).onclick = (e) => { const b = e.target.closest('[data-evf]'); if (!b) return; evFilter = b.dataset.evf; store.set('evFiltro2', evFilter); renderEvents(); update(); };
+      $('#btn-follow', root).onclick = (e) => { follow = !follow; store.set('seguir', follow); e.currentTarget.classList.toggle('on', follow); };
+      $('#ev-list', root).onclick = (e) => { const b = e.target.closest('[data-it]'); if (b) { const x = items[+b.dataset.it]; seekG(Math.max(0, x.g - 5), true); } };
+      $('#info', root).onclick = (e) => { const tr = e.target.closest('tr[data-g]'); if (tr) seekG(+tr.dataset.g, false); };
       $('#notes', root).onclick = async (e) => {
         const del = e.target.closest('[data-delnote]');
         if (del) {
           e.stopPropagation();
           if (!confirm('¿Borrar esta nota?')) return;
           m.notas = m.notas.filter(n => n.id !== del.dataset.delnote);
-          await saveNotes(); renderNotes(); renderScrub(); return;
+          await saveNotes(); renderNotes(); renderTimeline(); return;
         }
         const b = e.target.closest('[data-note]');
         if (!b) return;
@@ -759,36 +1066,50 @@ app.views.partida = (() => {
         if (!n) return;
         if (n.fin != null) { seekG(n.ini, true); clipEnd = n.fin; }
         else {
-          seekG(n.ini, false); video && video.pause();
+          seekG(n.ini, false); if (video) video.pause();
           if (n.dibujo) { const o = $('#overlay', root); o.src = n.dibujo; o.classList.remove('hidden'); }
         }
       };
 
-      // Barra de tiempo: clic o arrastrar.
-      const scrub = $('#scrub', root);
-      const toG = (ev) => { const b = scrub.getBoundingClientRect(); return Math.min(1, Math.max(0, (ev.clientX - b.left) / b.width)) * m.dur; };
-      let dragging = false;
-      scrub.onpointerdown = (ev) => { dragging = true; scrub.setPointerCapture(ev.pointerId); seekG(toG(ev)); };
-      const hover = $('#scrub-hover', root);
-      scrub.onpointermove = (ev) => {
-        if (dragging) seekG(toG(ev));
-        const b = scrub.getBoundingClientRect();
-        hover.style.left = Math.min(b.width - 24, Math.max(24, ev.clientX - b.left)) + 'px';
-        hover.textContent = clock(toG(ev)); hover.classList.remove('hidden');
+      // Línea de tiempo: clic o arrastrar para moverse; al pasar por encima, la hora y la ficha de cada cosa.
+      const tl = $('#tl', root), hover = $('#tl-hover', root), tip = $('#tl-tip', root);
+      const toG = (ev) => { const b = tl.getBoundingClientRect(); return Math.min(1, Math.max(0, (ev.clientX - b.left) / b.width)) * m.dur; };
+      let dragging = false, downAt = null;
+      tl.onpointerdown = (ev) => {
+        dragging = true; downAt = ev.clientX; tl.setPointerCapture(ev.pointerId);
+        const mk = ev.target.closest('[data-mev],[data-mf]');
+        if (mk) {
+          const g = mk.dataset.mf != null ? m.fights[+mk.dataset.mf].a - 4 : m.events[+mk.dataset.mev].g - 5;
+          seekG(Math.max(0, g), true); dragging = false; return;
+        }
+        seekG(toG(ev));
       };
-      scrub.onpointerleave = () => hover.classList.add('hidden');
-      scrub.onpointerup = () => { dragging = false; };
-      scrub.onkeydown = (ev) => {
+      tl.onpointermove = (ev) => {
+        if (dragging && Math.abs(ev.clientX - downAt) > 2) seekG(toG(ev));
+        const b = tl.getBoundingClientRect();
+        const x = ev.clientX - b.left;
+        hover.style.left = x + 'px'; $('#tl-hover-t', root).textContent = clock(toG(ev)); hover.classList.remove('hidden');
+        const el = ev.target.closest('[data-seg],[data-mev],[data-mf]');
+        if (el && !dragging) {
+          tip.innerHTML = tipHtml(el); tip.classList.remove('hidden');
+          const w = tip.offsetWidth;
+          tip.style.left = Math.min(b.width - w, Math.max(0, x - w / 2)) + 'px';
+        } else tip.classList.add('hidden');
+      };
+      tl.onpointerleave = () => { hover.classList.add('hidden'); tip.classList.add('hidden'); };
+      tl.onpointerup = () => { dragging = false; };
+      tl.onkeydown = (ev) => {
         if (ev.key === 'ArrowLeft') { seekG(gNow() - 5); ev.preventDefault(); }
         if (ev.key === 'ArrowRight') { seekG(gNow() + 5); ev.preventDefault(); }
       };
 
+      const typing = () => /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement && document.activeElement.tagName);
       if (!video) {
         vg = 0;
         keyHandler = (ev) => {
-          if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement && document.activeElement.tagName)) return;
-          if (ev.key === 'ArrowLeft' && document.activeElement !== scrub) seekG(gNow() - 5);
-          else if (ev.key === 'ArrowRight' && document.activeElement !== scrub) seekG(gNow() + 5);
+          if (typing()) return;
+          if (ev.key === 'ArrowLeft' && document.activeElement !== tl) seekG(gNow() - 5);
+          else if (ev.key === 'ArrowRight' && document.activeElement !== tl) seekG(gNow() + 5);
         };
         document.addEventListener('keydown', keyHandler);
         update();
@@ -797,41 +1118,29 @@ app.views.partida = (() => {
       video.playbackRate = speed * m.rate;
       video.volume = store.get('volumen', 0.8);
       const playBtn = $('#btn-play', root);
-      const sync = () => { playBtn.innerHTML = ico(video.paused ? 'play' : 'pause', 20); playBtn.setAttribute('aria-label', video.paused ? 'Reproducir' : 'Pausar'); };
+      const sync = () => { playBtn.innerHTML = ico(video.paused ? 'play' : 'pause', 18); playBtn.setAttribute('aria-label', video.paused ? 'Reproducir' : 'Pausar'); };
       video.addEventListener('play', () => { hideOverlay(); sync(); });
       video.addEventListener('pause', sync);
       video.addEventListener('timeupdate', update);
       video.addEventListener('seeked', update);
       video.addEventListener('loadedmetadata', () => {
-        const last = store.get('pos:' + m.carpeta, null);
-        if (last != null && last > 5) video.currentTime = last;
+        const lastPos = store.get('pos:' + m.carpeta, null);
+        if (lastPos != null && lastPos > 5) video.currentTime = lastPos;
         update();
       });
       video.addEventListener('error', () => {
-        $('#stage', root).insertAdjacentHTML('beforeend', '<div class="noplay" style="background:#000"><h2>No se puede reproducir el vídeo</h2><p>Puede que el archivo esté incompleto o lo hayas movido de carpeta.</p></div>');
+        $('#frame', root).insertAdjacentHTML('beforeend', '<div class="noplay" style="background:#000"><h2>No se puede reproducir el vídeo</h2><p>Puede que el archivo esté incompleto o lo hayas movido de carpeta.</p></div>');
       });
       playBtn.onclick = () => video.paused ? video.play().catch(() => { }) : video.pause();
+      $('#btn-back', root).onclick = () => seekG(gNow() - 5);
+      $('#btn-fwd', root).onclick = () => seekG(gNow() + 5);
       $('#stage', root).onclick = (e) => { if (!drawing && e.target === video) playBtn.click(); };
-      $('#vol', root).oninput = (e) => { video.volume = +e.target.value; video.muted = false; store.set('volumen', video.volume); };
-      $('#btn-mute', root).onclick = () => { video.muted = !video.muted; $('#btn-mute', root).innerHTML = ico(video.muted ? 'volume-x' : 'volume-2', 19); };
-      root.querySelectorAll('[data-speed]').forEach(b => b.onclick = () => {
-        video.playbackRate = +b.dataset.speed * m.rate; store.set('velocidad', +b.dataset.speed);
-        root.querySelectorAll('[data-speed]').forEach(x => x.classList.toggle('on', x === b));
-      });
+      $('#vol', root).oninput = (e) => { video.volume = +e.target.value; video.muted = false; store.set('volumen', video.volume); $('#btn-mute', root).innerHTML = ico('volume-2', 18) + '<span class="sr">Silenciar</span>'; };
+      $('#btn-mute', root).onclick = () => { video.muted = !video.muted; $('#btn-mute', root).innerHTML = ico(video.muted ? 'volume-x' : 'volume-2', 18) + '<span class="sr">Silenciar</span>'; };
+      $('#speed', root).onchange = (e) => { const s = +e.target.value; video.playbackRate = s * m.rate; store.set('velocidad', s); };
       $('#btn-full', root).onclick = () => { const s = $('#stage', root); document.fullscreenElement ? document.exitFullscreen() : s.requestFullscreen().catch(() => { }); };
-      document.onfullscreenchange = () => { const b = $('#btn-full', root); if (b) b.innerHTML = ico(document.fullscreenElement ? 'minimize' : 'maximize', 18) + '<span class="sr">Pantalla completa</span>'; };
-
-      $('#btn-clip', root).onclick = () => {
-        const b = $('#btn-clip', root);
-        if (clipIn == null) { clipIn = Math.round(gNow()); const t = $('#clip-t', root); t.textContent = `Terminar clip (${clock(clipIn)})`; t.classList.remove('sr'); b.classList.add('on'); }
-        else {
-          const end = Math.round(gNow());
-          const ini = Math.min(clipIn, end), fin = Math.max(clipIn, end);
-          clipIn = null; const t = $('#clip-t', root); t.textContent = 'Clip'; t.classList.add('sr'); b.classList.remove('on');
-          if (fin - ini < 1) return;
-          video.pause(); openTab('notas'); renderNotes({ id: 'n' + Date.now(), ini, fin, texto: '' });
-        }
-      };
+      document.onfullscreenchange = () => { const b = $('#btn-full', root); if (b) b.innerHTML = ico(document.fullscreenElement ? 'minimize' : 'maximize', 17) + '<span class="sr">Pantalla completa</span>'; };
+      $('#btn-clip', root).onclick = () => clipMark();
       $('#btn-draw', root).onclick = () => drawing ? stopDrawing() : startDrawing();
       root.querySelectorAll('[data-color]').forEach(b => b.onclick = () => { if (drawing) drawing.ctx.strokeStyle = b.dataset.color; });
       $('#draw-clear', root).onclick = () => { const c = $('#canvas', root); c.getContext('2d').clearRect(0, 0, c.width, c.height); };
@@ -843,10 +1152,13 @@ app.views.partida = (() => {
       };
 
       keyHandler = (ev) => {
-        if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement && document.activeElement.tagName)) return;
+        if (typing()) return;
         if (ev.code === 'Space') { ev.preventDefault(); playBtn.click(); }
-        else if (ev.key === 'ArrowLeft' && document.activeElement !== scrub) seekG(gNow() - 5);
-        else if (ev.key === 'ArrowRight' && document.activeElement !== scrub) seekG(gNow() + 5);
+        else if (ev.key === 'ArrowLeft' && document.activeElement !== tl) seekG(gNow() - 5);
+        else if (ev.key === 'ArrowRight' && document.activeElement !== tl) seekG(gNow() + 5);
+        else if (ev.key === 'i' || ev.key === 'I') clipMark('in');
+        else if (ev.key === 'o' || ev.key === 'O') clipMark('out');
+        else if (ev.key === 'Escape' && drawing) stopDrawing();
       };
       document.addEventListener('keydown', keyHandler);
       timer = setInterval(() => { if (video && !video.paused) store.set('pos:' + m.carpeta, video.currentTime); }, 5000);
@@ -857,7 +1169,10 @@ app.views.partida = (() => {
       if (keyHandler) document.removeEventListener('keydown', keyHandler);
       if (unsub) unsub();
       clearInterval(timer);
-      video = null; root = null; keyHandler = null; drawing = null; clipIn = null; clipEnd = null; unsub = null;
+      if (root) root.classList.remove('full');
+      if (onResize) window.removeEventListener('resize', onResize);
+      onResize = null;
+      video = null; root = null; keyHandler = null; drawing = null; clipIn = null; clipEnd = null; unsub = null; lastInfoKey = ''; lastTopKey = '';
     }
   };
 })();
