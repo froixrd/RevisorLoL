@@ -652,8 +652,8 @@ a.btn { color: var(--chalk); }
 .pv-name h1 { font-size: 20px; line-height: 1.2; margin-right: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pv-name .btn { color: var(--fog-2); }
 .pv-name .btn:hover { color: var(--chalk); }
-.fav-btn.on, .fav-btn.on:hover { color: var(--gold) !important; }
-.fav-btn.on .i { fill: currentColor; }
+.fav-btn.is-fav, .fav-btn.is-fav:hover { color: var(--gold) !important; }
+.fav-btn.is-fav .i { fill: currentColor; }
 .pv-meta { font-size: 12.5px; gap: 2px 12px; align-items: center; }
 .pv-meta .ico.xs { width: 18px; height: 18px; vertical-align: -4px; margin-right: 2px; }
 .pv-meta .i { display: inline-block; vertical-align: -2px; }
@@ -672,3 +672,4 @@ a.btn { color: var(--chalk); }
 
 @media (max-width: 1300px) { .pv-top .top-state .ts:nth-child(2) { display: none; } }
 @media (max-width: 1100px) { .pv-top { flex-wrap: wrap; } .pv-top .top-state { order: 5; width: 100%; margin-left: 0; } }
+.rec .hint-k { font-size: 10.5px; padding: 1px 6px; border-radius: 5px; background: rgba(var(--accent-rgb), .18); color: var(--accent-hi); }

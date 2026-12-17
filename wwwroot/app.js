@@ -176,7 +176,8 @@ const recStatus = (() => {
     el.classList.toggle('live', st.estado === 'grabando');
     let html;
     if (st.estado === 'grabando') {
-      html = `<span class="dot" aria-hidden="true"></span><span class="time num" title="Grabando ${esc(DD.champName(st.campeonId) || st.campeon || '')}">${clock(st.tiempo)}</span>
+      const key = store.get('teclaClip', 'F8');
+      html = `<span class="dot" aria-hidden="true"></span><span class="time num" title="Grabando ${esc(DD.champName(st.campeonId) || st.campeon || '')}">${clock(st.tiempo)}</span>${key ? `<span class="hint-k" title="Pulsa ${esc(key)} en el juego para guardar un clip">${esc(key)} clip</span>` : ''}
               <button class="btn sm" id="btn-parar" title="Parar la grabación">${ico('square', 14)}<span class="sr">Parar</span></button>`;
     } else if (st.estado === 'guardando') {
       html = `<span class="dot on" aria-hidden="true"></span><span>Guardando</span>`;

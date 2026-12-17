@@ -1002,7 +1002,7 @@ app.views.partida = (() => {
       const mp = last && last.p ? last.p[m.me.i] : null;
       const date = m.d.creado ? new Date(m.d.creado).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' }) : '';
       const win = m.result === 'Victoria', loss = m.result === 'Derrota';
-      const name = `${DD.champName(m.me.campeonId)}${m.rival ? ' vs ' + DD.champName(m.rival.campeonId) : ''}${m.d.creado ? ' ' + String(m.d.creado).slice(0, 10) : ''}`;
+      const name = `${m.summary.titulo || (DD.champName(m.me.campeonId) + (m.rival ? ' vs ' + DD.champName(m.rival.campeonId) : ''))}${m.d.creado ? ' ' + String(m.d.creado).slice(0, 10) : ''}`;
       root.innerHTML = `<div class="pv">
         <header class="pv-top">
           <a class="btn ghost icon back" href="#/biblioteca" title="Volver a tus partidas">${ico('chevron-left', 20)}<span class="sr">Volver a tus partidas</span></a>
@@ -1010,7 +1010,7 @@ app.views.partida = (() => {
             <div class="pv-name">
               <h1 id="pv-title">${esc(m.summary.titulo || (DD.champName(m.me.campeonId) + (m.rival ? ' vs ' + DD.champName(m.rival.campeonId) : '')))}</h1>
               <button class="btn ghost icon sm" id="pv-rename" title="Cambiar el nombre">${ico('pen-line', 16)}<span class="sr">Cambiar el nombre</span></button>
-              <button class="btn ghost icon sm fav-btn ${m.summary.favorito ? 'on' : ''}" id="pv-fav" title="Favorita">${ico('star', 16)}<span class="sr">Favorita</span></button>
+              <button class="btn ghost icon sm fav-btn ${m.summary.favorito ? 'is-fav' : ''}" id="pv-fav" title="Favorita">${ico('star', 16)}<span class="sr">Favorita</span></button>
               <button class="btn ghost icon sm" id="pv-folder" title="Mover a una carpeta">${ico('folder-open', 16)}<span class="sr">Mover a una carpeta</span></button>
               <button class="btn ghost icon sm" id="pv-more" title="Más opciones">${ico('more-vertical', 16)}<span class="sr">Más opciones</span></button>
             </div>
@@ -1109,7 +1109,7 @@ app.views.partida = (() => {
       const sum = m.summary;
       const refreshHead = () => {
         $('#pv-title', root).textContent = sum.titulo || (DD.champName(m.me.campeonId) + (m.rival ? ' vs ' + DD.champName(m.rival.campeonId) : ''));
-        $('#pv-fav', root).classList.toggle('on', !!sum.favorito);
+        $('#pv-fav', root).classList.toggle('is-fav', !!sum.favorito);
       };
       const collections = async () => { try { const l = await host.call('lista'); return [...new Set((l.partidas || []).map(p => p.coleccion).filter(Boolean))].sort(); } catch { return []; } };
       $('#pv-rename', root).onclick = () => renameMatch(sum, refreshHead);
