@@ -12,11 +12,12 @@ const Game = (() => {
   async function load(carpeta) {
     if (cache.has(carpeta)) return cache.get(carpeta);
     const read = (f) => host.readJson(carpeta, f).catch(() => null);
-    const [datos, notas, fin, partida, linea] = await Promise.all(
-      [read('datos.json'), read('notas.json'), read('cliente-fin.json'), read('cliente-partida.json'), read('cliente-linea.json')]);
+    const [datos, notas, fin, partida, linea, resumen] = await Promise.all(
+      [read('datos.json'), read('notas.json'), read('cliente-fin.json'), read('cliente-partida.json'), read('cliente-linea.json'), read('resumen.json')]);
     if (!datos) throw new Error('No se encontraron los datos de esta partida.');
     await DD.init();
     const m = build(carpeta, datos, Array.isArray(notas) ? notas : [], fin, partida, linea);
+    m.summary = Object.assign({ carpeta }, resumen || {});
     cache.set(carpeta, m);
     return m;
   }
@@ -790,11 +791,17 @@ app.views.partida = (() => {
         <textarea id="note-text" placeholder="¿Qué pasó aquí? ¿Qué harías distinto?">${esc(editing.texto || '')}</textarea>
         <div style="display:flex;gap:8px"><button class="btn primary" id="note-save">Guardar nota</button><button class="btn ghost" id="note-cancel">Cancelar</button></div>
       </div>` : `<button class="btn note-new" id="note-new">${ico('plus', 16)}Nota en <span class="num" id="note-new-t">${clock(gNow())}</span></button>`) +
-      (sorted.length ? sorted.map(n => `<button class="note" data-note="${esc(n.id)}">
-          <span class="meta"><span class="num">${clock(n.ini)}${n.fin != null ? ' – ' + clock(n.fin) : ''}${n.fin != null ? ' <span class="dimmer">clip</span>' : ''}${n.dibujo ? ' <span class="dimmer">dibujo</span>' : ''}</span><span class="del" data-delnote="${esc(n.id)}" role="button" tabindex="0">Borrar</span></span>
+      (sorted.length ? sorted.map(n => {
+        const isClip = n.fin != null;
+        const kind = isClip ? ({ f8: 'Tecla', auto: 'Automático' }[n.tipo] || 'Clip') : n.dibujo ? 'Dibujo' : 'Nota';
+        return `<button class="note ${isClip ? 'is-clip' : ''}" data-note="${esc(n.id)}">
+          <span class="meta"><span><span class="kind ${isClip ? 'clip' : ''}">${isClip ? ico('scissors', 12) : ''}${kind}</span> <span class="num">${clock(n.ini)}${isClip ? ' – ' + clock(n.fin) : ''}</span></span>
+            <span class="note-acts">${isClip && m.video ? `<span class="exp" data-expnote="${esc(n.id)}" role="button" tabindex="0" title="Guardar este clip como MP4">${ico('download', 14)}MP4</span>` : ''}<span class="del" data-delnote="${esc(n.id)}" role="button" tabindex="0">Borrar</span></span></span>
+          ${n.titulo ? `<b class="note-t">${esc(n.titulo)}</b>` : ''}
           ${n.texto ? `<span>${esc(n.texto)}</span>` : ''}
           ${n.dibujo ? `<img src="${n.dibujo}" alt="Dibujo de la nota">` : ''}
-        </button>`).join('') : (editing ? '' : '<p class="ev-none">Pausa en un momento importante y añade una nota, marca un clip (teclas I y O) o dibuja sobre el vídeo.</p>'));
+        </button>`;
+      }).join('') : (editing ? '' : `<p class="ev-none">Pausa en un momento importante y añade una nota, marca un clip (teclas I y O) o dibuja sobre el vídeo. Mientras juegas, ${esc(store.get('teclaClip', 'F8'))} guarda los últimos segundos.</p>`));
     if (editing) {
       const ta = $('#note-text', root); ta.focus();
       $('#note-save', root).onclick = async () => {
@@ -979,7 +986,7 @@ app.views.partida = (() => {
     clipIn = null; t.textContent = 'Clip'; t.classList.add('sr'); b.classList.remove('on');
     if (fin - ini < 1) return;
     if (video) video.pause();
-    openTab('notas'); renderNotes({ id: 'n' + Date.now(), ini, fin, texto: '' });
+    openTab('notas'); renderNotes({ id: 'n' + Date.now(), ini, fin, texto: '', tipo: 'manual' });
   }
 
   return {
@@ -998,11 +1005,19 @@ app.views.partida = (() => {
       const name = `${DD.champName(m.me.campeonId)}${m.rival ? ' vs ' + DD.champName(m.rival.campeonId) : ''}${m.d.creado ? ' ' + String(m.d.creado).slice(0, 10) : ''}`;
       root.innerHTML = `<div class="pv">
         <header class="pv-top">
-          <a class="btn ghost sm back" href="#/biblioteca">${ico('chevron-left', 16)}Partidas</a>
-          <span class="pv-title">${champIcon(m.me.campeonId, 'sm round blue')}<b>${esc(DD.champName(m.me.campeonId))}</b>${m.rival ? `<span class="dimmer">vs</span>${champIcon(m.rival.campeonId, 'sm round red')}<b>${esc(DD.champName(m.rival.campeonId))}</b>` : ''}
-            ${win || loss ? `<span class="res ${win ? 'win' : 'loss'}">${esc(m.result)}</span>` : ''}</span>
-          ${meta([esc(POSN[m.me.posicion] || ''), esc(modo(m.mode)), mp ? `<span class="num">${mp.k}/${mp.d}/${mp.a}</span>` : '', esc(date)], 'meta pv-meta')}
+          <a class="btn ghost icon back" href="#/biblioteca" title="Volver a tus partidas">${ico('chevron-left', 20)}<span class="sr">Volver a tus partidas</span></a>
+          <div class="pv-head">
+            <div class="pv-name">
+              <h1 id="pv-title">${esc(m.summary.titulo || (DD.champName(m.me.campeonId) + (m.rival ? ' vs ' + DD.champName(m.rival.campeonId) : '')))}</h1>
+              <button class="btn ghost icon sm" id="pv-rename" title="Cambiar el nombre">${ico('pen-line', 16)}<span class="sr">Cambiar el nombre</span></button>
+              <button class="btn ghost icon sm fav-btn ${m.summary.favorito ? 'on' : ''}" id="pv-fav" title="Favorita">${ico('star', 16)}<span class="sr">Favorita</span></button>
+              <button class="btn ghost icon sm" id="pv-folder" title="Mover a una carpeta">${ico('folder-open', 16)}<span class="sr">Mover a una carpeta</span></button>
+              <button class="btn ghost icon sm" id="pv-more" title="Más opciones">${ico('more-vertical', 16)}<span class="sr">Más opciones</span></button>
+            </div>
+            ${meta([win || loss ? `<span class="res ${win ? 'win' : 'loss'}">${esc(m.result)}</span>` : '', `${champIcon(m.me.campeonId, 'xs round')} ${esc(DD.champName(m.me.campeonId))}`, mp ? `<span class="num">${mp.k} / ${mp.d} / ${mp.a}</span>` : '', esc(POSN[m.me.posicion] || modo(m.mode)), `<span class="num">${Math.floor(m.dur / 60)} min ${Math.round(m.dur % 60)} s</span>`, date ? 'Grabada el ' + esc(date) : '', m.summary.coleccion ? `${ico('folder-open', 13)} ${esc(m.summary.coleccion)}` : ''], 'meta pv-meta')}
+          </div>
           <span class="top-state" id="top-state"></span>
+          <button class="btn primary" id="pv-export">${ico('download', 16)}Exportar${ico('chevron-down', 15)}</button>
         </header>
         <div class="pv-main">
           <section class="pv-player">
@@ -1041,7 +1056,7 @@ app.views.partida = (() => {
           </section>
           <aside class="pv-side">
             <div class="tabs-text pv-tabs" role="tablist" aria-label="Panel">
-              <button role="tab" data-tab="eventos">Eventos</button><button role="tab" data-tab="partida">Partida</button><button role="tab" data-tab="mapa">Mapa</button><button role="tab" data-tab="notas">Notas</button>
+              <button role="tab" data-tab="eventos">Eventos</button><button role="tab" data-tab="partida">Partida</button><button role="tab" data-tab="mapa">Mapa</button><button role="tab" data-tab="notas">Clips y notas${m.notas.length ? ` <span class="num tab-n">${m.notas.length}</span>` : ''}</button>
             </div>
             <div class="pv-panel" id="tab-eventos">
               <div class="ev-head"><span class="dim">Eventos en orden</span><button class="btn ghost sm ${follow ? 'on' : ''}" id="btn-follow" title="La lista sigue al vídeo">Seguir</button></div>
@@ -1090,6 +1105,39 @@ app.views.partida = (() => {
         const box = $('#noplay', root);
         if (box) { box.outerHTML = noVideo(); wireNoVideo(); }
       });
+      // Cabecera: nombre, favorita, carpeta, más opciones y exportar
+      const sum = m.summary;
+      const refreshHead = () => {
+        $('#pv-title', root).textContent = sum.titulo || (DD.champName(m.me.campeonId) + (m.rival ? ' vs ' + DD.champName(m.rival.campeonId) : ''));
+        $('#pv-fav', root).classList.toggle('on', !!sum.favorito);
+      };
+      const collections = async () => { try { const l = await host.call('lista'); return [...new Set((l.partidas || []).map(p => p.coleccion).filter(Boolean))].sort(); } catch { return []; } };
+      $('#pv-rename', root).onclick = () => renameMatch(sum, refreshHead);
+      $('#pv-fav', root).onclick = () => toggleFavorite(sum, refreshHead);
+      $('#pv-folder', root).onclick = async () => moveMatch(sum, await collections(), () => app.route());
+      $('#pv-more', root).onclick = (e) => popMenu(e.currentTarget, [
+        { label: 'Cambiar el nombre', icon: 'pen-line', action: () => renameMatch(sum, refreshHead) },
+        { label: sum.favorito ? 'Quitar de favoritas' : 'Añadir a favoritas', icon: 'star', action: () => toggleFavorite(sum, refreshHead) },
+        { label: 'Ver las estadísticas', icon: 'chart-column', action: () => { location.hash = `#/estadisticas/${encodeURIComponent(m.carpeta)}`; } },
+        { label: 'Abrir en el explorador', icon: 'folder-open', action: () => host.call('abrirCarpeta', { carpeta: m.carpeta }).catch(err => toast(err.message)) },
+        'sep',
+        { label: 'Enviar a la papelera', icon: 'trash-2', danger: true, action: async () => {
+          if (!confirm('¿Enviar esta partida (vídeo, datos y clips) a la papelera de reciclaje?')) return;
+          try { await host.call('borrar', { carpeta: m.carpeta }); app.setGame(null); Game.invalidate(m.carpeta); location.hash = '#/biblioteca'; toast('Partida enviada a la papelera'); }
+          catch (err) { toast(err.message); }
+        } }
+      ]);
+      $('#pv-export', root).onclick = (e) => {
+        const g = gNow();
+        popMenu(e.currentTarget, [
+          { label: 'Vídeo completo (MP4)', icon: 'film', disabled: !m.video, action: () => exportFile(m.carpeta, 'partida.mp4', name) },
+          { label: 'Clip de este momento (30 s)', icon: 'scissors', disabled: !m.video, action: () => exportClip(m.carpeta, { ini: Math.max(0, g - 25), fin: Math.min(m.dur, g + 5) }, `Clip ${clock(g).replace(':', '.')} ${name}`) },
+          { label: 'Replay de LoL (.rofl)', icon: 'file-down', disabled: !m.d.idPartida, action: () => exportFile(m.carpeta, 'partida.rofl', name) },
+          'sep',
+          { label: 'Abrir en el explorador', icon: 'folder-open', action: () => host.call('abrirCarpeta', { carpeta: m.carpeta }).catch(err => toast(err.message)) }
+        ]);
+      };
+
       const saveBtn = $('#btn-save', root), roflBtn = $('#btn-rofl', root);
       if (saveBtn) saveBtn.onclick = () => exportFile(m.carpeta, 'partida.mp4', name);
       if (roflBtn) roflBtn.onclick = () => exportFile(m.carpeta, 'partida.rofl', name);
@@ -1100,6 +1148,13 @@ app.views.partida = (() => {
       $('#ev-list', root).onclick = (e) => { const b = e.target.closest('[data-it]'); if (b) { const x = items[+b.dataset.it]; seekG(Math.max(0, x.g - 5), true); } };
       $('#info', root).onclick = (e) => { const tr = e.target.closest('tr[data-g]'); if (tr) seekG(+tr.dataset.g, false); };
       $('#notes', root).onclick = async (e) => {
+        const exp = e.target.closest('[data-expnote]');
+        if (exp) {
+          e.stopPropagation();
+          const n = m.notas.find(x => x.id === exp.dataset.expnote);
+          if (n) exportClip(m.carpeta, n, `${n.titulo || n.texto || 'Clip'} ${name}`.slice(0, 120));
+          return;
+        }
         const del = e.target.closest('[data-delnote]');
         if (del) {
           e.stopPropagation();
@@ -1210,6 +1265,16 @@ app.views.partida = (() => {
       document.addEventListener('keydown', keyHandler);
       timer = setInterval(() => { if (video && !video.paused) store.set('pos:' + m.carpeta, video.currentTime); }, 5000);
       update();
+      const want = store.get('abrirClip', null);
+      if (want && want.carpeta === m.carpeta) {
+        store.set('abrirClip', null);
+        const n = m.notas.find(x => x.id === want.id);
+        if (n) {
+          openTab('notas');
+          const go = () => { seekG(n.ini, true); clipEnd = n.fin; };
+          if (video.readyState >= 1) go(); else video.addEventListener('loadedmetadata', () => setTimeout(go, 50), { once: true });
+        }
+      }
     },
     leave() {
       if (video) { try { store.set('pos:' + m.carpeta, video.currentTime); video.pause(); video.removeAttribute('src'); video.load(); } catch { } }

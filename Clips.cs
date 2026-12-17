@@ -295,6 +295,9 @@ namespace RevisorLoL
         // ---------- Exportar un trozo del vídeo a MP4 (con el editor de vídeo de Windows) ----------
         public static async Task ExportAsync(string source, double from, double to, string dest, IProgress<double> progress)
         {
+            // Windows solo acepta rutas completas con barras invertidas.
+            source = Path.GetFullPath(source);
+            dest = Path.GetFullPath(dest);
             var file = await Windows.Storage.StorageFile.GetFileFromPathAsync(source).AsTask().ConfigureAwait(false);
             var clip = await Windows.Media.Editing.MediaClip.CreateFromFileAsync(file).AsTask().ConfigureAwait(false);
             var total = clip.OriginalDuration;
@@ -307,7 +310,7 @@ namespace RevisorLoL
             var composition = new Windows.Media.Editing.MediaComposition();
             composition.Clips.Add(clip);
 
-            string dir = Path.GetDirectoryName(Path.GetFullPath(dest));
+            string dir = Path.GetDirectoryName(dest);
             Directory.CreateDirectory(dir);
             var folder = await Windows.Storage.StorageFolder.GetFolderFromPathAsync(dir).AsTask().ConfigureAwait(false);
             var output = await folder.CreateFileAsync(Path.GetFileName(dest), Windows.Storage.CreationCollisionOption.ReplaceExisting).AsTask().ConfigureAwait(false);
