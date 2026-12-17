@@ -300,7 +300,7 @@ function popMenu(anchor, items) {
   m.className = 'pop-menu'; m.setAttribute('role', 'menu');
   m.innerHTML = items.map((it, i) => it === 'sep' ? '<div class="pm-sep"></div>' :
     `<button role="menuitem" data-i="${i}" class="${it.danger ? 'danger' : ''}" ${it.disabled ? 'disabled' : ''}>${it.icon ? ico(it.icon, 16) : '<span class="pm-noi"></span>'}<span>${esc(it.label)}</span></button>`).join('');
-  document.body.appendChild(m);
+  (document.fullscreenElement || document.body).appendChild(m);   // también en pantalla completa
   const r = anchor.getBoundingClientRect(), w = m.offsetWidth, h = m.offsetHeight;
   let left = r.right - w, top = r.bottom + 6;
   if (left < 8) left = Math.min(r.left, innerWidth - w - 8);

@@ -23,7 +23,7 @@ namespace RevisorLoL
             { "datos.json", "resumen.json", "notas.json", "cliente-fin.json", "cliente-partida.json", "cliente-linea.json" };
 
         private readonly AppSettings _settings = AppSettings.Load();
-        private readonly WebView2 _web = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(0, 0, 0) };
+        private readonly WebView2 _web = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(17, 15, 24) };
         private readonly NotifyIcon _tray = new NotifyIcon();
         private readonly ToolStripMenuItem _autoItem = new ToolStripMenuItem("Grabación automática");
         private readonly GameWatcher _watcher;
@@ -37,7 +37,7 @@ namespace RevisorLoL
         {
             _startHidden = startHidden;
             Text = "Revisor de partidas";
-            BackColor = Color.FromArgb(0, 0, 0);
+            BackColor = Color.FromArgb(17, 15, 24);
             MinimumSize = new Size(900, 600);
             StartPosition = FormStartPosition.CenterScreen;
             Size = new Size(1400, 900);
@@ -387,14 +387,45 @@ namespace RevisorLoL
                     string clipsDir = Path.Combine(_settings.Grabaciones, "Clips");
                     Directory.CreateDirectory(clipsDir);
                     string dest;
-                    using (var dlg = new SaveFileDialog { FileName = name + ".mp4", Filter = "Vídeo MP4|*.mp4", InitialDirectory = clipsDir })
+                    if (J.Bool(m, "auto"))
                     {
-                        if (dlg.ShowDialog(this) != DialogResult.OK) return null;
-                        dest = dlg.FileName;
+                        // Para compartir: va directo a la carpeta Clips, sin preguntar.
+                        dest = Path.Combine(clipsDir, name + ".mp4");
+                        for (int k = 2; File.Exists(dest); k++) dest = Path.Combine(clipsDir, $"{name} ({k}).mp4");
+                    }
+                    else
+                    {
+                        using (var dlg = new SaveFileDialog { FileName = name + ".mp4", Filter = "Vídeo MP4|*.mp4", InitialDirectory = clipsDir })
+                        {
+                            if (dlg.ShowDialog(this) != DialogResult.OK) return null;
+                            dest = dlg.FileName;
+                        }
                     }
                     var progress = new Progress<double>(p => Post(new { tipo = "exportacion", datos = new { pct = Math.Round(p * 100) } }));
                     await Task.Run(() => Clips.ExportAsync(src, desde, hasta, dest, progress));
                     return dest;
+                }
+
+                case "copiarArchivo":
+                {
+                    // Copia un vídeo al portapapeles como archivo, para pegarlo en Discord, WhatsApp o una carpeta.
+                    string path;
+                    string ruta = J.Str(m, "ruta");
+                    if (!string.IsNullOrEmpty(ruta))
+                    {
+                        path = Path.GetFullPath(ruta);
+                        string rootDir = Path.GetFullPath(_settings.Grabaciones).TrimEnd('\\') + "\\";
+                        if (!path.StartsWith(rootDir, StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidOperationException("Solo se pueden copiar archivos de tu carpeta de grabaciones.");
+                    }
+                    else
+                    {
+                        string dir = GameDir(J.Str(m, "carpeta"));
+                        path = Path.Combine(dir, J.Str(m, "archivo") == "partida.rofl" ? "partida.rofl" : "partida.mp4");
+                    }
+                    if (!File.Exists(path)) throw new FileNotFoundException("No se encontró el archivo.");
+                    Clipboard.SetFileDropList(new System.Collections.Specialized.StringCollection { path });
+                    return true;
                 }
 
                 case "editarPartida":

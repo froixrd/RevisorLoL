@@ -43,6 +43,10 @@ namespace RevisorLoL
                 int on = 1;
                 if (DwmSetWindowAttribute(hwnd, 20, ref on, sizeof(int)) != 0)
                     DwmSetWindowAttribute(hwnd, 19, ref on, sizeof(int));
+                // Windows 11: barra de título y borde del mismo color que la app (#110F18, en formato 0x00BBGGRR).
+                int color = 0x00180F11;
+                DwmSetWindowAttribute(hwnd, 35, ref color, sizeof(int));
+                DwmSetWindowAttribute(hwnd, 34, ref color, sizeof(int));
             }
             catch { }
         }
