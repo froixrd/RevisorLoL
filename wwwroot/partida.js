@@ -720,7 +720,7 @@ function radarSvg(fs, i) {
 
 // ======================================================================
 //  Vista "Ver partida" al estilo Ascent: vídeo con marcas y barra, gráfica
-//  debajo y, a la derecha, estadísticas, eventos, mapa y clips.
+//  debajo y, a la derecha, estadísticas, eventos y clips.
 // ======================================================================
 app.views.partida = (() => {
   let m = null, root = null, video = null, timer = null, keyHandler = null, unsub = null, vg = 0, onResize = null;
@@ -739,7 +739,7 @@ app.views.partida = (() => {
   const champ = (i, cls = 'sm') => i == null || !m.players[i] ? '' : champIcon(m.players[i].campeonId, cls + (m.players[i].equipo === m.myTeam ? '' : ' en'));
   const titleOf = () => m.summary.titulo || (DD.champName(m.me.campeonId) + (m.rival ? ' vs ' + DD.champName(m.rival.campeonId) : ''));
 
-  // Sin vídeo, la barra mueve igualmente el marcador, el mapa y los eventos.
+  // Sin vídeo, la barra mueve igualmente el marcador y los eventos.
   const gNow = () => video && m.video ? Math.max(0, m.sync.v2g(video.currentTime)) : vg;
   function seekG(g, play) {
     if (!video || !m.video) { vg = Math.min(m.dur, Math.max(0, g)); update(); return; }
@@ -922,12 +922,11 @@ app.views.partida = (() => {
   }
 
   function openTab(t) {
-    if (!['stats', 'eventos', 'mapa', 'notas'].includes(t)) t = 'stats';
+    if (!['stats', 'eventos', 'notas'].includes(t)) t = 'stats';
     tab = t; store.set('pvTab2', t);
     root.querySelectorAll('[data-tab]').forEach(b => { b.classList.toggle('on', b.dataset.tab === t); b.setAttribute('aria-selected', b.dataset.tab === t); });
-    for (const k of ['stats', 'eventos', 'mapa', 'notas']) $('#tab-' + k, root).classList.toggle('hidden', t !== k);
+    for (const k of ['stats', 'eventos', 'notas']) $('#tab-' + k, root).classList.toggle('hidden', t !== k);
     if (t === 'stats') renderBoard(true);
-    if (t === 'mapa') renderMap(gNow());
     if (t === 'eventos') { curItem = -1; update(); }
   }
 
@@ -1068,21 +1067,6 @@ app.views.partida = (() => {
     if (line) line.style.left = pct(g);
   }
 
-  function renderMap(g) {
-    const box = $('#map-champs', root);
-    if (!box || box.closest('.hidden')) return;
-    const pos = Game.positionsAt(m, g);
-    const snap = Game.snapAt(m, g);
-    box.innerHTML = pos.map(p => {
-      const pl = m.players[p.idx];
-      const dead = snap && snap.p && snap.p[p.idx] && snap.p[p.idx].m;
-      const color = pl.equipo === m.myTeam ? 'var(--blue)' : 'var(--red)';
-      return `<span class="champ ${pl.yo ? 'me' : ''} ${dead ? 'dead' : ''}" style="left:${p.left.toFixed(2)}%;top:${p.top.toFixed(2)}%;border-color:${color}" title="${esc(DD.champName(pl.campeonId))}">
-        <img src="${esc(DD.champImg(pl.campeonId))}" alt="${esc(DD.champName(pl.campeonId))}" onerror="this.replaceWith(document.createTextNode('${esc(String(pl.campeonId).slice(0, 2))}'))"></span>`;
-    }).join('');
-    $('#map-time', root).textContent = mclock(g);
-  }
-
   // ---------- Resumen: reproduce solo tus momentos, saltando de uno a otro ----------
   function summaryWindows() {
     const w = [];
@@ -1149,7 +1133,6 @@ app.views.partida = (() => {
       }
     }
     if (tab === 'stats' && sbMode === 'video') renderBoard();
-    if (tab === 'mapa') renderMap(g);
     if (clipEnd != null && g >= clipEnd) { if (video) video.pause(); clipEnd = null; }
     if (summary && video && !video.paused && !jumping && !summary.some(x => g >= x[0] - 0.4 && g < x[1])) {
       const nx = summary.find(x => x[0] > g);
@@ -1170,7 +1153,7 @@ app.views.partida = (() => {
     const busy = conv.active(id);
     return `<div class="noplay" id="noplay"><h2>${busy ? 'Convirtiendo el replay en vídeo' : 'Esta partida todavía no tiene vídeo'}</h2>
       <p>${busy ? 'LoL abrirá el replay y el programa lo grabará siguiendo a tu campeón. Puedes seguir mirando los datos mientras tanto.' :
-        esc(m.d.errorVideo || 'Ya tienes sus datos: mueve la barra para ver el marcador, el mapa y los eventos de cada momento. Si LoL aún guarda el replay, puedes convertirlo en vídeo.')}</p>
+        esc(m.d.errorVideo || 'Ya tienes sus datos: mueve la barra para ver el marcador y los eventos de cada momento. Si LoL aún guarda el replay, puedes convertirlo en vídeo.')}</p>
       ${busy ? conv.html(id) : `<button class="btn primary" id="btn-convert">${ico('film', 16)}Convertir a vídeo</button>${conv.html(id)}`}</div>`;
   }
 
@@ -1321,7 +1304,7 @@ app.views.partida = (() => {
           </div>
           <aside class="pv-side">
             <div class="pv-tabs" role="tablist" aria-label="Panel">
-              <button role="tab" data-tab="stats">Estadísticas</button><button role="tab" data-tab="eventos">Eventos</button><button role="tab" data-tab="mapa">Mapa</button><button role="tab" data-tab="notas">Clips y notas <span class="num tab-c" id="tab-n">${m.notas.length}</span></button>
+              <button role="tab" data-tab="stats">Estadísticas</button><button role="tab" data-tab="eventos">Eventos</button><button role="tab" data-tab="notas">Clips y notas <span class="num tab-c" id="tab-n">${m.notas.length}</span></button>
             </div>
             <div class="pv-panel" id="tab-stats"><div class="pv-scroll" id="stats"></div></div>
             <div class="pv-panel hidden" id="tab-eventos">
@@ -1329,12 +1312,6 @@ app.views.partida = (() => {
               <div class="chips" id="ev-filters" role="group" aria-label="Qué eventos"></div>
               <div class="pv-scroll" id="ev-list"></div>
             </div>
-            <div class="pv-panel hidden" id="tab-mapa"><div class="pv-scroll">
-              <div class="section-head" style="margin:4px 0 10px"><h2>Posiciones</h2><span class="dim num" id="map-time">0:00</span></div>
-              <div class="minimap"><img class="map" src="${esc(DD.mapImg())}" alt="Mapa de la Grieta del Invocador" onerror="this.remove()"><div id="map-champs"></div>
-                ${m.hasPositions ? '' : '<span class="msg">Las posiciones las da el cliente de LoL al acabar la partida; esta vez no llegaron.</span>'}</div>
-              <div class="legend"><span><span class="dot" style="background:var(--ally)"></span>Tu equipo</span><span><span class="dot" style="background:var(--enemy)"></span>Rivales</span><span>Posición aproximada, una vez por minuto</span></div>
-            </div></div>
             <div class="pv-panel hidden" id="tab-notas"><div class="pv-scroll" id="notes"></div></div>
           </aside>
         </div>
