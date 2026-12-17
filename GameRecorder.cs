@@ -120,16 +120,14 @@ namespace RevisorLoL
                     Framerate = s.Fps,
                     Bitrate = s.CalidadMbps * 1000 * 1000,
                     IsFixedFramerate = true,
-                    IsHardwareEncodingEnabled = true,
+                    IsHardwareEncodingEnabled = s.CodificacionHardware,
                     IsMp4FastStartEnabled = true,     // el vídeo se puede adelantar y retrasar al instante
                     IsFragmentedMp4Enabled = false,
                     IsLowLatencyEnabled = false,
                     IsThrottlingDisabled = false,
-                    Encoder = new H264VideoEncoder
-                    {
-                        BitrateMode = H264BitrateControlMode.CBR,
-                        EncoderProfile = H264Profile.High
-                    }
+                    Encoder = s.Codec == "hevc"
+                        ? (IVideoEncoder)new H265VideoEncoder { BitrateMode = H265BitrateControlMode.CBR, EncoderProfile = H265Profile.Main }
+                        : new H264VideoEncoder { BitrateMode = H264BitrateControlMode.CBR, EncoderProfile = H264Profile.High }
                 },
                 MouseOptions = new MouseOptions { IsMousePointerEnabled = true }
             };

@@ -61,6 +61,18 @@ jobs:
           if (Test-Path $log) { $msg += " | " + ((Get-Content $log -Raw) -replace "`r?`n", " ") }
           Write-Output "::notice title=Grabador::$msg"
 
+          # 1b) Recortar un clip de ese vídeo con el editor de vídeo de Windows.
+          if (Test-Path $video) {
+            Remove-Item $log -Force -ErrorAction SilentlyContinue
+            $clip = "$env:RUNNER_TEMP/clip.mp4"
+            $p = Start-Process $exe -ArgumentList "--probar-clip", "`"$video`"", "`"$clip`"" -PassThru
+            if (-not $p.WaitForExit(120000)) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+            $size = if (Test-Path $clip) { (Get-Item $clip).Length } else { 0 }
+            $msg = "Prueba de clip: código $($p.ExitCode), clip de $size bytes"
+            if (Test-Path $log) { $msg += " | " + ((Get-Content $log -Raw) -replace "`r?`n", " ") }
+            Write-Output "::notice title=Clip::$msg"
+          }
+
           # 2) La ventana: abrirla 12 segundos.
           Remove-Item $log -Force -ErrorAction SilentlyContinue
           $p = Start-Process $exe -PassThru

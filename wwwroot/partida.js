@@ -299,9 +299,9 @@ const Game = (() => {
   // ---- Eventos ----
   const DRAG = { Fire: 'infernal', Water: 'oceánico', Earth: 'de montaña', Air: 'de nubes', Hextech: 'hextech', Chemtech: 'quimtech', Elder: 'ancestral' };
   const KINDS = {
-    muerte: ['Muerte', '#FF6B6B'], asesinato: ['Asesinato', '#5EA0FF'], asistencia: ['Asistencia', '#9CC3FF'],
-    objetivo: ['Objetivo', '#E5C060'], objetivoRival: ['Objetivo', '#FF6B6B'], torre: ['Torre', '#5EA0FF'], torreRival: ['Torre', '#FF6B6B'],
-    pelea: ['Pelea', '#5EA0FF'], otro: ['Partida', '#8E909A'], fase: ['Fase', '#6C6E78'], fin: ['Final', '#ECEDEF'], kill: ['Asesinato', '#6C6E78']
+    muerte: ['Muerte', 'var(--enemy)'], asesinato: ['Asesinato', 'var(--ally)'], asistencia: ['Asistencia', 'var(--ally-soft)'],
+    objetivo: ['Objetivo', 'var(--gold)'], objetivoRival: ['Objetivo', 'var(--enemy)'], torre: ['Torre', 'var(--ally)'], torreRival: ['Torre', 'var(--enemy)'],
+    pelea: ['Pelea', 'var(--accent-hi)'], otro: ['Partida', 'var(--fog)'], fase: ['Fase', 'var(--fog-2)'], fin: ['Final', 'var(--chalk)'], kill: ['Asesinato', 'var(--fog-2)']
   };
 
   function killPosition(m, g, victim) {
@@ -644,10 +644,10 @@ function curveSvg(m) {
   const area = `M0,${mid} L${line} L${W},${mid} Z`;
   return `<svg class="area" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">
     <defs><clipPath id="cu-up"><rect x="0" y="0" width="${W}" height="${mid}"/></clipPath><clipPath id="cu-dn"><rect x="0" y="${mid}" width="${W}" height="${mid}"/></clipPath></defs>
-    <path d="${area}" fill="rgba(94,160,255,.26)" clip-path="url(#cu-up)"/>
-    <path d="${area}" fill="rgba(255,107,107,.24)" clip-path="url(#cu-dn)"/>
-    <path d="M${line}" fill="none" stroke="#5EA0FF" stroke-width="1.6" vector-effect="non-scaling-stroke" clip-path="url(#cu-up)"/>
-    <path d="M${line}" fill="none" stroke="#FF6B6B" stroke-width="1.6" vector-effect="non-scaling-stroke" clip-path="url(#cu-dn)"/>
+    <path d="${area}" style="fill:var(--ally);fill-opacity:.24" clip-path="url(#cu-up)"/>
+    <path d="${area}" style="fill:var(--enemy);fill-opacity:.22" clip-path="url(#cu-dn)"/>
+    <path d="M${line}" fill="none" style="stroke:var(--ally)" stroke-width="1.6" vector-effect="non-scaling-stroke" clip-path="url(#cu-up)"/>
+    <path d="M${line}" fill="none" style="stroke:var(--enemy)" stroke-width="1.6" vector-effect="non-scaling-stroke" clip-path="url(#cu-dn)"/>
     ${base}
   </svg>`;
 }
@@ -707,7 +707,7 @@ app.views.partida = (() => {
     if (x.type === 'fight') {
       const f = x.f;
       return `<button class="ev fight" data-it="${x.id}">
-        <span class="t num">${clock(f.a)}</span><span class="bar" style="background:#A78BFA"></span>
+        <span class="t num">${clock(f.a)}</span><span class="bar" style="background:var(--accent-hi)"></span>
         <span class="b"><span class="l"><b>${esc(f.label)}</b> <span class="num ${f.won >= f.lost ? 'pos' : 'neg'}">${f.won}–${f.lost}</span>
           ${f.mine ? `<span class="kda num">tú <span class="pos">${f.me.k}</span>/<span class="neg">${f.me.d}</span>/${f.me.a}</span>` : '<span class="dimmer">sin ti</span>'}</span>
           <span class="vs">${f.ally.map(i => champ(i)).join('')}<span class="dimmer">vs</span>${f.enemy.map(i => champ(i)).join('')}</span>
@@ -949,7 +949,7 @@ app.views.partida = (() => {
     const r = c.getBoundingClientRect();
     c.width = Math.round(r.width * devicePixelRatio); c.height = Math.round(r.height * devicePixelRatio);
     const ctx = c.getContext('2d');
-    ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.lineWidth = 6 * devicePixelRatio; ctx.strokeStyle = '#E5C060';
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.lineWidth = 6 * devicePixelRatio; ctx.strokeStyle = '#FFD25A';
     drawing = { ctx, down: false };
     c.classList.add('drawing');
     $('#drawbar', root).classList.remove('hidden');
@@ -1011,10 +1011,11 @@ app.views.partida = (() => {
               <img id="overlay" class="overlay-img hidden" alt="">
               <canvas id="canvas" class="hidden" aria-label="Zona de dibujo"></canvas>
               <div id="drawbar" class="drawbar hidden">
-                <button class="btn ghost icon sm" data-color="#E5C060" title="Oro"><span class="swatch" style="background:#E5C060"></span><span class="sr">Oro</span></button>
-                <button class="btn ghost icon sm" data-color="#ECEDEF" title="Blanco"><span class="swatch" style="background:#ECEDEF"></span><span class="sr">Blanco</span></button>
-                <button class="btn ghost icon sm" data-color="#5EA0FF" title="Azul"><span class="swatch" style="background:#5EA0FF"></span><span class="sr">Azul</span></button>
-                <button class="btn ghost icon sm" data-color="#FF6B6B" title="Coral"><span class="swatch" style="background:#FF6B6B"></span><span class="sr">Coral</span></button>
+                <button class="btn ghost icon sm" data-color="#FFD25A" title="Amarillo"><span class="swatch" style="background:#FFD25A"></span><span class="sr">Amarillo</span></button>
+                <button class="btn ghost icon sm" data-color="#FFFFFF" title="Blanco"><span class="swatch" style="background:#FFFFFF"></span><span class="sr">Blanco</span></button>
+                <button class="btn ghost icon sm" data-color="#3EE08A" title="Verde"><span class="swatch" style="background:#3EE08A"></span><span class="sr">Verde</span></button>
+                <button class="btn ghost icon sm" data-color="#FF5A5A" title="Rojo"><span class="swatch" style="background:#FF5A5A"></span><span class="sr">Rojo</span></button>
+                <button class="btn ghost icon sm" data-color="#B57BFF" title="Morado"><span class="swatch" style="background:#B57BFF"></span><span class="sr">Morado</span></button>
                 <button class="btn ghost sm" id="draw-clear">${ico('eraser', 15)}Borrar</button><button class="btn primary sm" id="draw-save">${ico('check', 15)}Guardar</button><button class="btn ghost sm" id="draw-cancel">Cancelar</button>
               </div>
             </div></div>
@@ -1357,10 +1358,10 @@ app.views.estadisticas = (() => {
     const top = Math.max(1, ...S.map(s => Math.max(s.a, s.b)));
     const x = g => X0 + g / Math.max(1, m.dur) * (X1 - X0);
     const y = v => Y1 - v / top * (Y1 - Y0);
-    const line = (k, c) => `<polyline fill="none" stroke="${c}" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke" points="${S.map(s => `${x(s.g).toFixed(1)},${y(s[k]).toFixed(1)}`).join(' ')}"/>`;
+    const line = (k, c) => `<polyline fill="none" style="stroke:${c}" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke" points="${S.map(s => `${x(s.g).toFixed(1)},${y(s[k]).toFixed(1)}`).join(' ')}"/>`;
     const grid = [0.25, 0.5, 0.75, 1].map(f => `<line x1="${X0}" y1="${y(top * f)}" x2="${X1}" y2="${y(top * f)}" stroke="rgba(255,255,255,.06)"/>`).join('');
     return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block" role="img" aria-label="Oro de cada equipo a lo largo de la partida">
-      ${grid}<line x1="${X0}" y1="${Y1}" x2="${X1}" y2="${Y1}" stroke="rgba(255,255,255,.14)"/>${line('b', '#FF6B6B')}${line('a', '#5EA0FF')}
-      <text x="${X0}" y="${H - 2}" fill="#8E909A" font-size="12" font-family="Archivo, sans-serif">0:00</text><text x="${X1}" y="${H - 2}" fill="#8E909A" font-size="12" text-anchor="end" font-family="Archivo, sans-serif">${clock(m.dur)}</text></svg>`;
+      ${grid}<line x1="${X0}" y1="${Y1}" x2="${X1}" y2="${Y1}" stroke="rgba(255,255,255,.14)"/>${line('b', 'var(--enemy)')}${line('a', 'var(--ally)')}
+      <text x="${X0}" y="${H - 2}" style="fill:var(--fog)" font-size="12" font-family="Geist, sans-serif">0:00</text><text x="${X1}" y="${H - 2}" style="fill:var(--fog)" font-size="12" text-anchor="end" font-family="Geist, sans-serif">${clock(m.dur)}</text></svg>`;
   }
 })();

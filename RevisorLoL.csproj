@@ -16,7 +16,7 @@
     <ApplicationIcon>app.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
 
-    <Version>1.3.1</Version>
+    <Version>1.4.0</Version>
     <Product>Revisor de partidas</Product>
     <AssemblyTitle>Revisor de partidas</AssemblyTitle>
     <Description>Graba tus partidas de League of Legends y te deja revisarlas con estadísticas</Description>
@@ -38,6 +38,8 @@
     <PackageReference Include="ScreenRecorderLib" Version="7.0.1" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />
     <PackageReference Include="System.Text.Json" Version="8.0.5" />
+    <!-- Editor de vídeo de Windows (Windows.Media.Editing) para recortar clips -->
+    <PackageReference Include="Microsoft.Windows.SDK.Contracts" Version="10.0.22621.*" />
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
   </ItemGroup>
 

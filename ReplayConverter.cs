@@ -218,6 +218,8 @@ namespace RevisorLoL
                     ["mb"] = File.Exists(video) ? Math.Round(new FileInfo(video).Length / 1048576.0, 1) : 0,
                     ["replay"] = File.Exists(Path.Combine(folder, "partida.rofl"))
                 });
+                if (File.Exists(video)) Clips.GenerateAuto(folder, _settings, true);
+                Storage.Enforce(_settings);
                 st.Estado = "lista"; st.Mensaje = "Vídeo listo"; st.Progreso = 1; Publish(st);
                 Log.Info($"Replay {gameId} convertido en {folder}");
             }
@@ -506,7 +508,9 @@ namespace RevisorLoL
                         GrabarSonido = attempt.Item2,
                         SoloSonidoDelJuego = true,
                         GrabarMicrofono = false,
-                        QueGrabar = attempt.Item1
+                        QueGrabar = attempt.Item1,
+                        Codec = _settings.Codec,
+                        CodificacionHardware = _settings.CodificacionHardware
                     };
                     started = rec.TryStart(video, s, game);
                 }

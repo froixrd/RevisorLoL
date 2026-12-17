@@ -38,6 +38,16 @@ namespace RevisorLoL
         // Termina la grabación en curso (botón "Parar" del programa).
         public void StopCurrent() => _stopRequested = true;
 
+        // Tecla de clip. Devuelve false si no se está grabando ninguna partida.
+        public bool SaveClip(int seconds)
+        {
+            var s = _session;
+            try { return s != null && s.SaveHotkeyClip(seconds); }
+            catch (Exception ex) { Log.Error("No se pudo guardar el clip", ex); return false; }
+        }
+
+        public string RecordingFolder => _session?.Folder;
+
         private void Publish(WatcherStatus st)
         {
             Status = st;
@@ -163,6 +173,7 @@ namespace RevisorLoL
             catch (Exception ex) { Log.Error("Error al guardar la partida", ex); }
             _session = null;
             try { GameSaved?.Invoke(s.FolderName); } catch { }
+            _ = Task.Run(() => Storage.Enforce(_settings));
 
             // Las estadísticas completas del cliente llegan un poco después; no hace falta esperarlas.
             _ = Task.Run(async () =>

@@ -80,6 +80,37 @@ namespace RevisorLoL
             });
             _watcher.Paused = () => _converter.Busy;
             _watcher.Start();
+            Task.Run(() => Storage.Enforce(_settings));
+        }
+
+        // ---------- Tecla de clip (F8 por defecto), también dentro del juego ----------
+        private const int HotkeyId = 0x5254;
+        private bool _hotkeyOn;
+
+        private void RegisterClipHotkey()
+        {
+            if (!IsHandleCreated) return;
+            if (_hotkeyOn) { NativeMethods.UnregisterHotKey(Handle, HotkeyId); _hotkeyOn = false; }
+            int vk = Hotkey.VirtualKey(_settings.TeclaClip);
+            if (vk == 0) return;
+            _hotkeyOn = NativeMethods.RegisterHotKey(Handle, HotkeyId, NativeMethods.MOD_NOREPEAT, vk);
+            if (!_hotkeyOn) Log.Info($"No se pudo usar la tecla {_settings.TeclaClip} para clips (otro programa la está usando)");
+        }
+
+        private void OnClipHotkey()
+        {
+            bool ok = _watcher.SaveClip(_settings.SegundosClip);
+            if (ok)
+            {
+                System.Media.SystemSounds.Asterisk.Play();
+                _tray.ShowBalloonTip(2500, "Clip guardado", $"Los últimos {_settings.SegundosClip} segundos.", ToolTipIcon.Info);
+                Post(new { tipo = "clipGuardado" });
+            }
+            else
+            {
+                System.Media.SystemSounds.Beep.Play();
+                _tray.ShowBalloonTip(2500, "Revisor de partidas", "No se está grabando ninguna partida.", ToolTipIcon.None);
+            }
         }
 
         private static Icon LoadIcon()
@@ -108,12 +139,14 @@ namespace RevisorLoL
         {
             base.OnHandleCreated(e);
             NativeMethods.UseDarkTitleBar(Handle);
+            RegisterClipHotkey();
             InitWebViewAsync();
         }
 
         protected override void WndProc(ref Message m)
         {
             if (m.Msg == NativeMethods.WM_MOSTRAR) ShowFromTray();
+            else if (m.Msg == NativeMethods.WM_HOTKEY && m.WParam.ToInt32() == HotkeyId) OnClipHotkey();
             base.WndProc(ref m);
         }
 
@@ -240,6 +273,15 @@ namespace RevisorLoL
             queGrabar = _settings.QueGrabar,
             minimizarAlCerrar = _settings.MinimizarAlCerrar,
             velocidadConversion = _settings.VelocidadConversion,
+            codec = _settings.Codec,
+            hardware = _settings.CodificacionHardware,
+            limiteGB = _settings.LimiteGB,
+            borrarAntiguos = _settings.BorrarAntiguos,
+            teclaClip = _settings.TeclaClip,
+            segundosClip = _settings.SegundosClip,
+            clipAsesinatos = _settings.ClipAsesinatos,
+            clipMuertes = _settings.ClipMuertes,
+            clipObjetivos = _settings.ClipObjetivos,
             iniciarConWindows = AppSettings.IniciarConWindows
         };
 
@@ -311,13 +353,63 @@ namespace RevisorLoL
                     _settings.QueGrabar = J.Str(a, "queGrabar");
                     _settings.MinimizarAlCerrar = J.Bool(a, "minimizarAlCerrar");
                     _settings.VelocidadConversion = J.Int(a, "velocidadConversion");
+                    _settings.Codec = J.Str(a, "codec");
+                    _settings.CodificacionHardware = J.Bool(a, "hardware");
+                    _settings.LimiteGB = J.Int(a, "limiteGB");
+                    _settings.BorrarAntiguos = J.Bool(a, "borrarAntiguos");
+                    _settings.TeclaClip = J.Str(a, "teclaClip") ?? "";
+                    _settings.SegundosClip = J.Int(a, "segundosClip");
+                    _settings.ClipAsesinatos = J.Bool(a, "clipAsesinatos");
+                    _settings.ClipMuertes = J.Bool(a, "clipMuertes");
+                    _settings.ClipObjetivos = J.Bool(a, "clipObjetivos");
                     _settings.Normalize();
                     _settings.Save();
+                    RegisterClipHotkey();
+                    _ = Task.Run(() => Storage.Enforce(_settings, _watcher.RecordingFolder));
                     bool startup = J.Bool(a, "iniciarConWindows");
                     if (startup != AppSettings.IniciarConWindows) AppSettings.IniciarConWindows = startup;
                     _autoItem.Checked = _settings.GrabacionAutomatica;
                     if (!string.Equals(oldFolder, _settings.Grabaciones, StringComparison.OrdinalIgnoreCase)) MapVideos();
                     return AjustesDto();
+                }
+
+                case "clips":
+                    return await Task.Run(() => Clips.ListAll(_settings.Grabaciones));
+
+                case "exportarClip":
+                {
+                    string dir = GameDir(J.Str(m, "carpeta"));
+                    string src = Path.Combine(dir, "partida.mp4");
+                    if (!File.Exists(src)) throw new FileNotFoundException("Esta partida no tiene vídeo.");
+                    double desde = J.Num(m, "desde"), hasta = J.Num(m, "hasta");
+                    string name = J.Str(m, "nombre") ?? "Clip";
+                    foreach (char c in Path.GetInvalidFileNameChars()) name = name.Replace(c, '_');
+                    string clipsDir = Path.Combine(_settings.Grabaciones, "Clips");
+                    Directory.CreateDirectory(clipsDir);
+                    string dest;
+                    using (var dlg = new SaveFileDialog { FileName = name + ".mp4", Filter = "Vídeo MP4|*.mp4", InitialDirectory = clipsDir })
+                    {
+                        if (dlg.ShowDialog(this) != DialogResult.OK) return null;
+                        dest = dlg.FileName;
+                    }
+                    var progress = new Progress<double>(p => Post(new { tipo = "exportacion", datos = new { pct = Math.Round(p * 100) } }));
+                    await Task.Run(() => Clips.ExportAsync(src, desde, hasta, dest, progress));
+                    return dest;
+                }
+
+                case "editarPartida":
+                {
+                    string dir = GameDir(J.Str(m, "carpeta"));
+                    var changes = new Dictionary<string, object>();
+                    var tituloEl = J.Get(m, "titulo");
+                    if (tituloEl != null) changes["titulo"] = (J.Str(m, "titulo") ?? "").Trim();
+                    var favEl = J.Get(m, "favorito");
+                    if (favEl != null) changes["favorito"] = J.Bool(m, "favorito");
+                    var colEl = J.Get(m, "coleccion");
+                    if (colEl != null) changes["coleccion"] = (J.Str(m, "coleccion") ?? "").Trim();
+                    if (changes.Count == 0) return true;
+                    await Task.Run(() => ClientGames.UpdateSummary(dir, changes));
+                    return true;
                 }
 
                 case "elegirCarpeta":
