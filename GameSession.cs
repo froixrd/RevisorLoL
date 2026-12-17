@@ -332,6 +332,15 @@ namespace RevisorLoL
         }
 
         // Para la grabación y guarda los datos. Devuelve cuando el vídeo ya está cerrado.
+        // Tecla de clip: los últimos segundos hasta ahora (en tiempo de partida).
+        public bool SaveHotkeyClip(int seconds)
+        {
+            if (!_recording || _recorder.VideoSeconds <= 0) return false;
+            Clips.AddHotkeyClip(Folder, GameTime, seconds);
+            Log.Info($"Clip de tecla guardado a las {GameTime:0} s");
+            return true;
+        }
+
         public async Task FinishAsync()
         {
             if (_recording)
@@ -340,6 +349,7 @@ namespace RevisorLoL
                 if (path == null) _recording = File.Exists(Path.Combine(Folder, "partida.mp4"));
             }
             WriteData();
+            if (File.Exists(Path.Combine(Folder, "partida.mp4"))) Clips.GenerateAuto(Folder, _settings, false);
             WriteSummary();
             Log.Info($"Partida guardada en {Folder}");
         }

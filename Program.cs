@@ -21,6 +21,14 @@ namespace RevisorLoL
                 return;
             }
 
+            int clipTest = Array.FindIndex(args, a => a == "--probar-clip");
+            if (clipTest >= 0 && clipTest + 2 < args.Length)
+            {
+                // Prueba automática al compilar: recorta del segundo 1 al 3 de un vídeo.
+                Environment.ExitCode = ClipSelfTest(args[clipTest + 1], args[clipTest + 2]);
+                return;
+            }
+
             using (var mutex = new Mutex(true, @"Local\RevisorLoL_UnaSolaInstancia", out bool first))
             {
                 if (!first)
@@ -42,6 +50,24 @@ namespace RevisorLoL
 
                 bool minimizado = args.Any(a => string.Equals(a, "--minimizado", StringComparison.OrdinalIgnoreCase));
                 Application.Run(new MainForm(minimizado));
+            }
+        }
+
+        private static int ClipSelfTest(string source, string dest)
+        {
+            try
+            {
+                Log.Info("Prueba de clip: recortando " + source);
+                var task = Task.Run(() => Clips.ExportAsync(source, 1, 3, dest, null));
+                if (!task.Wait(TimeSpan.FromSeconds(90))) { Log.Error("Prueba de clip: tiempo agotado"); return 5; }
+                long size = System.IO.File.Exists(dest) ? new System.IO.FileInfo(dest).Length : 0;
+                Log.Info($"Prueba de clip: archivo de {size} bytes");
+                return size > 0 ? 0 : 3;
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Prueba de clip", ex.InnerException ?? ex);
+                return 4;
             }
         }
 

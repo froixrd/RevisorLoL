@@ -29,6 +29,19 @@ namespace RevisorLoL
         public string QueGrabar { get; set; } = "pantalla";   // "pantalla" | "ventana"
         public int VelocidadConversion { get; set; } = 1;      // 1 = vídeo perfecto, 2 = el doble de rápido
         public bool MinimizarAlCerrar { get; set; } = true;
+
+        // Grabación avanzada
+        public string Codec { get; set; } = "h264";            // "h264" | "hevc"
+        public bool CodificacionHardware { get; set; } = true;
+        public int LimiteGB { get; set; }                       // 0 = sin límite
+        public bool BorrarAntiguos { get; set; }                // al pasar el límite, borra los vídeos más antiguos (no los favoritos)
+
+        // Clips
+        public string TeclaClip { get; set; } = "F8";           // F6..F12 o "" (desactivada)
+        public int SegundosClip { get; set; } = 30;             // 15 | 30 | 60
+        public bool ClipAsesinatos { get; set; } = true;
+        public bool ClipMuertes { get; set; } = true;
+        public bool ClipObjetivos { get; set; } = true;
         public int[] Ventana { get; set; }
 
         public static string CarpetaPorDefecto =>
@@ -62,6 +75,12 @@ namespace RevisorLoL
             if (CalidadMbps > 40) CalidadMbps = 40;
             if (QueGrabar != "ventana") QueGrabar = "pantalla";
             if (VelocidadConversion != 2) VelocidadConversion = 1;
+            if (Codec != "hevc") Codec = "h264";
+            if (LimiteGB < 0) LimiteGB = 0;
+            if (LimiteGB > 10000) LimiteGB = 10000;
+            if (SegundosClip != 15 && SegundosClip != 60) SegundosClip = 30;
+            var keys = new[] { "F6", "F7", "F8", "F9", "F10", "F11", "F12", "" };
+            if (TeclaClip == null || Array.IndexOf(keys, TeclaClip) < 0) TeclaClip = "F8";
         }
 
         public void Save()
