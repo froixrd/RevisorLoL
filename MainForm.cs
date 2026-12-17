@@ -23,7 +23,7 @@ namespace RevisorLoL
             { "datos.json", "resumen.json", "notas.json", "cliente-fin.json", "cliente-partida.json", "cliente-linea.json" };
 
         private readonly AppSettings _settings = AppSettings.Load();
-        private readonly WebView2 _web = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(13, 17, 23) };
+        private readonly WebView2 _web = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(0, 0, 0) };
         private readonly NotifyIcon _tray = new NotifyIcon();
         private readonly ToolStripMenuItem _autoItem = new ToolStripMenuItem("Grabación automática");
         private readonly GameWatcher _watcher;
@@ -37,7 +37,7 @@ namespace RevisorLoL
         {
             _startHidden = startHidden;
             Text = "Revisor de partidas";
-            BackColor = Color.FromArgb(13, 17, 23);
+            BackColor = Color.FromArgb(0, 0, 0);
             MinimumSize = new Size(900, 600);
             StartPosition = FormStartPosition.CenterScreen;
             Size = new Size(1400, 900);

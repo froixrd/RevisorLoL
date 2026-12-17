@@ -1030,7 +1030,7 @@ app.views.partida = (() => {
                 <button class="btn ghost icon sm" data-color="#FFFFFF" title="Blanco"><span class="swatch" style="background:#FFFFFF"></span><span class="sr">Blanco</span></button>
                 <button class="btn ghost icon sm" data-color="#3EE08A" title="Verde"><span class="swatch" style="background:#3EE08A"></span><span class="sr">Verde</span></button>
                 <button class="btn ghost icon sm" data-color="#FF5A5A" title="Rojo"><span class="swatch" style="background:#FF5A5A"></span><span class="sr">Rojo</span></button>
-                <button class="btn ghost icon sm" data-color="#B57BFF" title="Morado"><span class="swatch" style="background:#B57BFF"></span><span class="sr">Morado</span></button>
+                <button class="btn ghost icon sm" data-color="#A66BFF" title="Morado"><span class="swatch" style="background:#A66BFF"></span><span class="sr">Morado</span></button>
                 <button class="btn ghost sm" id="draw-clear">${ico('eraser', 15)}Borrar</button><button class="btn primary sm" id="draw-save">${ico('check', 15)}Guardar</button><button class="btn ghost sm" id="draw-cancel">Cancelar</button>
               </div>
             </div></div>

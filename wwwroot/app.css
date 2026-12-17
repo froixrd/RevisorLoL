@@ -17,29 +17,30 @@
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
 
 :root {
-  /* Paleta provisional (se cambia aquí cuando llegue la definitiva) */
-  --carbon: #181620;      /* fondo */
-  --graphite: #211E2B;    /* superficies */
-  --slate: #2B2838;       /* controles, hover */
-  --slate-2: #383447;
-  --hair: rgba(255, 255, 255, .07);
-  --chalk: #F1F5F9;       /* texto */
-  --fog: #9B97AC;         /* texto secundario */
-  --fog-2: #6E6A82;
-  --accent: #8C40F0;      /* acciones y estados activos */
-  --accent-hi: #A262F5;
+  /* Colores del logo: negro, morado eléctrico, lavanda y blanco */
+  --carbon: #000000;      /* fondo, el mismo negro del logo */
+  --graphite: #0E0C14;    /* superficies */
+  --slate: #1B1826;       /* controles, hover */
+  --slate-2: #2A2540;
+  --hair: rgba(200, 180, 240, .10);
+  --chalk: #FBFAFF;       /* texto, el blanco del fantasma */
+  --fog: #A9A1C4;         /* texto secundario, lavanda apagada */
+  --fog-2: #726B8E;
+  --accent: #7C18FC;      /* morado del anillo: acciones y estados activos */
+  --accent-hi: #A66BFF;   /* morado claro, legible sobre negro */
+  --lavender: #C8B4F0;    /* lavanda del pliegue del fantasma */
   --on-accent: #FFFFFF;
   --ally: #34C77B;        /* tú, tu equipo, victoria */
   --enemy: #EF5350;       /* rivales, derrota */
   --gold: #E8B84A;        /* objetivos */
   --ok: #34C77B;
   /* Los mismos colores en RGB, para transparencias */
-  --accent-rgb: 140, 64, 240;
+  --accent-rgb: 124, 24, 252;
   --ally-rgb: 52, 199, 123;
   --enemy-rgb: 239, 83, 80;
   --gold-rgb: 232, 184, 74;
-  --chalk-rgb: 241, 245, 249;
-  --bg-rgb: 24, 22, 32;
+  --chalk-rgb: 251, 250, 255;
+  --bg-rgb: 0, 0, 0;
   --ally-soft: #9BE7C0;
   --enemy-soft: #F7A8A6;
 
@@ -85,6 +86,7 @@ img { display: block; }
   gap: 4px; padding: 18px 0 14px; background: var(--carbon); border-right: 1px solid var(--hair); z-index: 30;
 }
 .rail .logo { width: 40px; height: 40px; display: grid; place-items: center; color: var(--chalk); margin-bottom: 18px; }
+.rail .logo img { width: 38px; height: 38px; display: block; }
 .rail nav { display: flex; flex-direction: column; gap: 4px; }
 .rail a[data-nav] {
   width: 68px; padding: 9px 2px 7px; border-radius: var(--r-md); display: flex; flex-direction: column; align-items: center; gap: 5px;
@@ -392,6 +394,7 @@ a.btn { color: var(--chalk); }
   body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
   .rail { position: sticky; height: auto; flex-direction: row; padding: 8px 12px; gap: 6px; border-right: 0; border-bottom: 1px solid var(--hair); }
   .rail .logo { margin: 0 6px 0 0; width: 32px; height: 32px; }
+  .rail .logo img { width: 30px; height: 30px; }
   .rail nav { flex-direction: row; gap: 2px; }
   .rail a[data-nav] { width: auto; padding: 7px 8px; flex-direction: row; font-size: 12px; gap: 6px; }
   .rail a[data-nav] span { display: none; }
@@ -673,3 +676,5 @@ a.btn { color: var(--chalk); }
 @media (max-width: 1300px) { .pv-top .top-state .ts:nth-child(2) { display: none; } }
 @media (max-width: 1100px) { .pv-top { flex-wrap: wrap; } .pv-top .top-state { order: 5; width: 100%; margin-left: 0; } }
 .rec .hint-k { font-size: 10.5px; padding: 1px 6px; border-radius: 5px; background: rgba(var(--accent-rgb), .18); color: var(--accent-hi); }
+
+::selection { background: rgba(var(--accent-rgb), .45); color: var(--chalk); }
