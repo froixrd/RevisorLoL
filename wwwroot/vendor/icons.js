@@ -68,3 +68,18 @@ const ICONS = {
 function ico(name, size = 18, cls = '') {
   return `<svg class="i ${cls}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 }
+
+// Iconos propios de los objetivos de LoL (relleno, 24×24): torre, inhibidor, dragón, Barón, Heraldo, larvas y Atakhan.
+const OBJ_PATHS = {
+ "tower": "M8 21h8l-1.2-2.6H9.2Z M9.6 17.6h4.8V10.4H9.6Z M7 9.6h10l-1.3-2.4H8.3Z M8.2 6.4h1.6V4.6h1.4v1.8h1.6V4.6h1.4v1.8h1.6V4.6H17V6.4H7V4.6h1.2Z",
+ "inhib": "M12 2.5 18.5 12 12 21.5 5.5 12Z M12 7.6 15.1 12 12 16.4 8.9 12Z M12 10.2 13.3 12 12 13.8 10.7 12Z",
+ "dragon": "M2.6 13.2C4.4 9 8.2 6.6 12.6 6.6l3.2-3.4.5 3.9c2.8 1 4.9 3 5.1 5.4l-3.6.3 3.4 2.4c-1.9 2.3-5.8 3-8.6 1.5l-3.4 3.4-.3-3.9C6.1 16.6 3.9 15.4 2.6 13.2Z M15.4 9.4a1.2 1.2 0 1 0 0 2.4 1.2 1.2 0 0 0 0-2.4Z",
+ "baron": "M4 2.6 8.6 5.6 12 2.2l3.4 3.4 4.6-3-1.6 5.2c1 1.2 1.6 2.8 1.6 4.6 0 2.6-1.2 4.6-3 5.8l.8 3.6-3-2-2.8 2.2-2.8-2.2-3 2 .8-3.6c-1.8-1.2-3-3.2-3-5.8 0-1.8.6-3.4 1.6-4.6Z M9.2 10.4a1.4 1.4 0 1 0 0 2.8 1.4 1.4 0 0 0 0-2.8Z M14.8 10.4a1.4 1.4 0 1 0 0 2.8 1.4 1.4 0 0 0 0-2.8Z",
+ "herald": "M1.8 12C4.6 7.4 8.2 5 12 5s7.4 2.4 10.2 7c-2.8 4.6-6.4 7-10.2 7S4.6 16.6 1.8 12Z M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z M12 10.2a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6Z",
+ "grubs": "M3.2 16.6a3 3 0 1 0 6 0 3 3 0 0 0-6 0Z M8.4 14.2a3.4 3.4 0 1 0 6.8 0 3.4 3.4 0 0 0-6.8 0Z M14 11a4 4 0 1 0 8 0 4 4 0 0 0-8 0Z M17.2 3.6l.9 3.1-1.3.4-.9-3.1Z M20.8 3.4l-.2 3.2-1.4-.1.2-3.2Z M18.6 9.8a1 1 0 1 0 0 2 1 1 0 0 0 0-2Z",
+ "atakhan": "M12 21.2c-3.9 0-6.6-2.9-6.6-6.9L2.6 3.6l6 4.6c1-.5 2.2-.7 3.4-.7s2.4.2 3.4.7l6-4.6-2.8 10.7c0 4-2.7 6.9-6.6 6.9Z M7.8 12.6l3.3 1.4-.1 1.2-2.9-.6Z M16.2 12.6l-3.3 1.4.1 1.2 2.9-.6Z"
+};
+function objIco(type, size = 16) {
+  const d = OBJ_PATHS[type] || OBJ_PATHS.tower;
+  return `<svg class="i oi" width="${size}" height="${size}" viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd" aria-hidden="true"><path d="${d}"/></svg>`;
+}

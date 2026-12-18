@@ -732,7 +732,6 @@ app.views.partida = (() => {
   const DRAKE_COLOR = { Fire: '#FF7A45', Water: '#4FC3F7', Earth: '#C49A6C', Air: '#B8D8F0', Hextech: '#5EC8D8', Chemtech: '#9BD84E', Elder: '#E5C060' };
   const ME_ICON = { k: 'swords', a: 'hand', d: 'skull' };
   const ME_NAME = { k: 'Asesinato', a: 'Asistencia', d: 'Muerte' };
-  const OBJ_ICON = { tower: 'castle', inhib: 'castle', dragon: 'flame', baron: 'crown', herald: 'eye', grubs: 'bug', atakhan: 'crown' };
   const METRICS = [['oro', 'Oro'], ['equipos', 'Oro de equipos'], ['cs', 'Súbditos'], ['nivel', 'Nivel']];
   const pct = (g) => (Math.min(m.dur, Math.max(0, g)) / Math.max(1, m.dur) * 100).toFixed(3) + '%';
   const teamColor = (t) => t === 'ally' ? 'var(--ally)' : t === 'enemy' ? 'var(--enemy)' : 'var(--fog)';
@@ -776,37 +775,62 @@ app.views.partida = (() => {
   }
   const FILTERS = [['todos', 'Todos'], ['muertes', 'Muertes'], ['asesinatos', 'Asesinatos'], ['objetivos', 'Objetivos'], ['peleas', 'Peleas']];
   const passes = (x) => evFilter === 'todos' ? true : x.cat === evFilter;
+  // Icono de cada fila: qué pasó y para quién.
+  function tileOf(x) {
+    if (x.type === 'fight') return { cls: 'fight', svg: ico('swords', 16) };
+    const e = x.e;
+    if (e.ck) {
+      if (e.vi === m.me.i) return { cls: 'death', svg: ico('skull', 16) };
+      if (e.ki === m.me.i) return { cls: 'kill', svg: ico('swords', 16) };
+      if ((e.as || []).includes(m.me.i)) return { cls: 'assist', svg: ico('hand', 16) };
+      const ours = e.ki != null && m.players[e.ki] && m.players[e.ki].equipo === m.myTeam;
+      return { cls: ours ? 'tkill' : 'tdeath', svg: ico(ours ? 'swords' : 'skull', 15) };
+    }
+    if (e.obj) {
+      const st = e.obj === 'dragon' && DRAKE_COLOR[e.dtype] ? ` style="--tc:${DRAKE_COLOR[e.dtype]}"` : '';
+      return { cls: 'obj ' + e.team, svg: objIco(e.obj, 18), st };
+    }
+    if (e.kind === 'asesinato') return { cls: 'kill', svg: ico('swords', 16) };
+    if (e.kind === 'kill') return { cls: 'tdeath', svg: ico('swords', 15) };
+    if (e.kind === 'pelea') return { cls: 'fight', svg: ico('swords', 16) };
+    if (e.kind === 'muerte') return { cls: 'death', svg: ico('skull', 16) };
+    if (e.kind === 'fin') return { cls: m.result === 'Derrota' ? 'death' : 'kill', svg: ico(m.result === 'Derrota' ? 'circle-alert' : 'star', 16), big: true };
+    return { cls: 'sys', svg: '<span class="evr-dot"></span>' };
+  }
   function itemHtml(x) {
+    const tl = tileOf(x);
     if (x.type === 'fight') {
       const f = x.f;
-      return `<button class="ev fight" data-it="${x.id}">
-        <span class="t num">${mclock(f.a)}</span><span class="bar" style="background:var(--accent-hi)"></span>
-        <span class="b"><span class="l"><b>${esc(f.label)}</b> <span class="num ${f.won >= f.lost ? 'pos' : 'neg'}">${f.won}–${f.lost}</span>
-          ${f.mine ? `<span class="kda num">tú <span class="pos">${f.me.k}</span>/<span class="neg">${f.me.d}</span>/${f.me.a}</span>` : '<span class="dimmer">sin ti</span>'}</span>
-          <span class="vs">${f.ally.map(i => champ(i)).join('')}<span class="dimmer">vs</span>${f.enemy.map(i => champ(i)).join('')}</span>
-          ${f.obj ? `<span class="p" style="color:${teamColor(f.obj.team)}">${esc(f.obj.label)}</span>` : ''}</span></button>`;
+      return `<button class="evr" data-it="${x.id}">
+        <span class="evr-t num">${mclock(f.a)}</span><span class="evr-ic fight">${tl.svg}</span>
+        <span class="evr-b"><span class="evr-l">${esc(f.label)} <span class="evr-score num"><span class="pos">${f.won}</span>–<span class="neg">${f.lost}</span></span></span>
+          <span class="evr-s">${f.mine ? `Tú <span class="num">${f.me.k}/${f.me.d}/${f.me.a}</span>` : 'Sin ti'}${f.obj ? ` · <span style="color:${teamColor(f.obj.team)}">${esc(f.obj.label)}</span>` : ''}</span>
+          <span class="evr-vs">${f.ally.map(i => champ(i)).join('')}<span class="evr-x">vs</span>${f.enemy.map(i => champ(i)).join('')}</span></span>
+        <span></span></button>`;
     }
     const e = x.e;
-    const icons = e.ck ? `${champ(e.ki)}${e.ki != null && e.vi != null ? '<span class="dimmer">›</span>' : ''}${champ(e.vi)}` : '';
-    return `<button class="ev ${x.mine ? '' : 'other'}" data-it="${x.id}" title="${esc(e.kindLabel)}">
-      <span class="t num">${mclock(e.g)}</span><span class="bar" style="background:${e.color}"></span>
-      <span class="b"><span class="l">${esc(e.label)}</span>${e.place ? `<span class="p">${esc(e.place)}</span>` : ''}</span>
-      <span class="who">${icons}</span></button>`;
+    const sys = tl.cls === 'sys';
+    const icons = e.ck ? `${champ(e.ki)}${e.ki != null && e.vi != null ? `<span class="evr-arrow">${ico('chevron-right', 12)}</span>` : ''}${champ(e.vi)}` : '';
+    return `<button class="evr ${sys ? 'sys' : ''} ${x.mine || tl.cls === 'kill' || tl.cls === 'death' || tl.cls === 'assist' ? 'mine' : 'other'}" data-it="${x.id}" title="${esc(e.kindLabel)}">
+      <span class="evr-t num">${mclock(e.g)}</span><span class="evr-ic ${tl.cls}"${tl.st || ''}>${tl.svg}</span>
+      <span class="evr-b"><span class="evr-l">${esc(e.label)}</span>${e.place && !sys ? `<span class="evr-s">${esc(e.place)}</span>` : ''}</span>
+      <span class="evr-who">${icons}</span></button>`;
   }
   function renderEvents() {
     const list = $('#ev-list', root);
     const counts = {};
     for (const x of items) counts[x.cat] = (counts[x.cat] || 0) + 1;
     $('#ev-filters', root).innerHTML = FILTERS.map(([k, n]) =>
-      `<button data-evf="${k}" class="${evFilter === k ? 'on' : ''}">${k === 'todos' ? '' : `<span class="sq cat-${k}"></span>`}${n}${k === 'todos' ? '' : ` <span class="num dimmer">${counts[k] || 0}</span>`}</button>`).join('');
+      `<button data-evf="${k}" class="${evFilter === k ? 'on' : ''}">${n}${k === 'todos' ? '' : ` <span class="num">${counts[k] || 0}</span>`}</button>`).join('');
     const groups = [
-      ['Fase de líneas', 0, LANE_END, (() => { const n = Math.max(1, Math.ceil((Math.min(LANE_END, m.dur) - 65) / 30)); return `oleadas 1–${n}`; })()],
+      ['Fase de líneas', 0, LANE_END, (() => { const n = Math.max(1, Math.ceil((Math.min(LANE_END, m.dur) - 65) / 30)); return `0:00–14:00 · oleadas 1–${n}`; })()],
       ['Medio juego', LANE_END, 25 * 60, '14:00–25:00'], ['Final', 25 * 60, Infinity, 'desde 25:00']];
     let html = '';
     for (const [name, a, b, sub] of groups) {
       if (a >= m.dur) continue;
       const its = items.filter(x => x.g >= a && x.g < b && passes(x));
-      html += `<div class="ev-group"><div class="ev-gh"><b>${name}</b><span class="dimmer">${sub}</span></div>${its.length ? its.map(itemHtml).join('') : '<p class="ev-none">Nada en esta fase.</p>'}</div>`;
+      html += `<section class="evg"><div class="evg-h"><b>${name}</b><span class="evg-s">${sub}</span><span class="evg-n num">${its.length}</span></div>
+        ${its.length ? its.map(itemHtml).join('') : '<p class="ev-none">Nada en esta fase.</p>'}</section>`;
     }
     list.innerHTML = html;
     curItem = -1;
@@ -874,10 +898,10 @@ app.views.partida = (() => {
       const res = side === 'ally' ? m.result : m.result === 'Victoria' ? 'Derrota' : m.result === 'Derrota' ? 'Victoria' : null;
       const color = res === 'Victoria' ? 'ally' : res === 'Derrota' ? 'enemy' : side;
       const o = obj[side];
-      const cnt = [['castle', o.towers, 'Torres'], ['flame', o.drakes.length, 'Dragones'], ['crown', o.baron, 'Barones'], ['bug', o.grubs, 'Larvas'], ['eye', o.herald, 'Heraldos']];
+      const cnt = [['tower', o.towers, 'Torres'], ['dragon', o.drakes.length, 'Dragones'], ['baron', o.baron, 'Barones'], ['grubs', o.grubs, 'Larvas'], ['herald', o.herald, 'Heraldos']];
       return `<div class="sb-team">
         <div class="sb-h"><b class="${color}">${esc(res || (side === 'ally' ? 'Tu equipo' : 'Rivales'))}</b>
-          <span class="sb-obj">${cnt.map(([ic, n, tt]) => `<span title="${tt}">${ico(ic, 14)}<span class="num">${n}</span></span>`).join('')}</span></div>
+          <span class="sb-obj">${cnt.map(([ic, n, tt]) => `<span title="${tt}">${objIco(ic, 14)}<span class="num">${n}</span></span>`).join('')}</span></div>
         <div class="sb-cols"><span>Jugador</span><span>K/D/A</span><span>${live ? 'Oro' : head}</span></div>
         ${ps.map(row).join('')}
       </div>`;
@@ -965,10 +989,10 @@ app.views.partida = (() => {
     }).join('');
     $('#mk-obj', root).innerHTML = cluster(objs, 26, w).map(c => {
       const groups = new Map();
-      for (const x of c.items) { const k = OBJ_ICON[x.t] + '|' + x.team; groups.set(k, (groups.get(k) || 0) + 1); }
+      for (const x of c.items) { const k = (x.t === 'inhib' ? 'inhib' : x.t) + '|' + x.team; groups.set(k, (groups.get(k) || 0) + 1); }
       return `<button class="mko" data-mk="${c.items.map(x => x.i).join(',')}" style="left:${left(c)}" aria-label="Objetivos">${[...groups].map(([k, n]) => {
         const [ic, team] = k.split('|');
-        return `<span class="mko-i ${team}">${ico(ic, 14)}${n > 1 ? `<b class="num">${n}</b>` : ''}</span>`;
+        return `<span class="mko-i ${team}">${objIco(ic, 15)}${n > 1 ? `<b class="num">${n}</b>` : ''}</span>`;
       }).join('')}</button>`;
     }).join('');
     $('#seek-clips', root).innerHTML = m.notas.filter(n => n.fin != null)
@@ -1125,7 +1149,7 @@ app.views.partida = (() => {
     for (const x of items) { if (x.g <= g + 0.5) { if (passes(x)) cur = x.id; } else break; }
     if (cur !== curItem) {
       curItem = cur;
-      root.querySelectorAll('.ev.cur').forEach(x => x.classList.remove('cur'));
+      root.querySelectorAll('.evr.cur').forEach(x => x.classList.remove('cur'));
       const el = root.querySelector(`[data-it="${cur}"]`);
       if (el) {
         el.classList.add('cur');
@@ -1308,8 +1332,8 @@ app.views.partida = (() => {
             </div>
             <div class="pv-panel" id="tab-stats"><div class="pv-scroll" id="stats"></div></div>
             <div class="pv-panel hidden" id="tab-eventos">
-              <div class="ev-head"><span class="dim">Eventos en orden</span><button class="btn ghost sm ${follow ? 'on' : ''}" id="btn-follow" title="La lista sigue al vídeo">Seguir</button></div>
-              <div class="chips" id="ev-filters" role="group" aria-label="Qué eventos"></div>
+              <div class="ev-bar"><div class="ev-filt" id="ev-filters" role="group" aria-label="Qué eventos"></div>
+                <button class="tbtn sm ${follow ? 'on' : ''}" id="btn-follow" title="La lista baja sola siguiendo al vídeo">${ico('crosshair', 15)}Seguir</button></div>
               <div class="pv-scroll" id="ev-list"></div>
             </div>
             <div class="pv-panel hidden" id="tab-notas"><div class="pv-scroll" id="notes"></div></div>

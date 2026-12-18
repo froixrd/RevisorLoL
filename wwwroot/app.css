@@ -756,3 +756,48 @@ body.pv-mode .rail { display: none; }
   .pv-player .frame { width: 100%; }
   .pv-side { border-left: 0; padding: 0 14px; height: 640px; }
 }
+
+/* Pestaña Eventos */
+.ev-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.ev-filt { display: flex; flex-wrap: wrap; gap: 4px; padding: 3px; border-radius: 10px; background: var(--graphite); }
+.ev-filt button { height: 28px; padding: 0 9px; border: 0; border-radius: 7px; background: transparent; color: var(--fog); font-size: 12.5px; font-weight: 500; white-space: nowrap; }
+.ev-filt button .num { color: var(--fog-2); margin-left: 2px; }
+.ev-filt button:hover { color: var(--chalk); }
+.ev-filt button.on { background: var(--slate); color: var(--chalk); }
+.ev-filt button.on .num { color: var(--fog); }
+.tbtn.sm { height: 30px; padding: 0 9px; font-size: 12.5px; color: var(--fog); }
+.tbtn.sm.on { color: var(--accent-hi); }
+.evg { margin-bottom: 6px; }
+.evg-h { position: sticky; top: 0; z-index: 1; display: flex; align-items: baseline; gap: 8px; padding: 12px 8px 8px; background: var(--carbon); font-size: 13px; }
+.evg-h b { font-weight: 600; }
+.evg-s { color: var(--fog-2); font-size: 12px; }
+.evg-n { margin-left: auto; color: var(--fog-2); font-size: 12px; }
+.evr { display: grid; grid-template-columns: 38px 32px minmax(0, 1fr) auto; align-items: center; gap: 10px; width: 100%; padding: 6px 8px; border: 0; border-radius: 10px; background: transparent; color: var(--chalk); text-align: left; }
+.evr:hover { background: var(--graphite); }
+.evr.cur { background: var(--slate); box-shadow: inset 2px 0 0 var(--accent-hi); }
+.evr-t { color: var(--fog); font-size: 12.5px; }
+.evr-ic { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; background: var(--slate-2); color: var(--fog); }
+.evr-ic.kill { background: rgba(var(--ally-rgb), .16); color: var(--ally); }
+.evr-ic.death { background: rgba(var(--enemy-rgb), .16); color: var(--enemy); }
+.evr-ic.assist { background: rgba(var(--ally-rgb), .10); color: var(--ally-soft); }
+.evr-ic.tkill { color: var(--ally); }
+.evr-ic.tdeath { color: var(--enemy); }
+.evr-ic.obj.ally { background: rgba(var(--ally-rgb), .14); color: var(--tc, var(--ally)); box-shadow: inset 0 0 0 1px rgba(var(--ally-rgb), .35); }
+.evr-ic.obj.enemy { background: rgba(var(--enemy-rgb), .14); color: var(--tc, var(--enemy)); box-shadow: inset 0 0 0 1px rgba(var(--enemy-rgb), .35); }
+.evr-ic.fight { background: rgba(var(--accent-rgb), .20); color: var(--accent-hi); }
+.evr-ic.sys { background: transparent; }
+.evr-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--fog-2); }
+.evr-b { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.evr-l { font-size: 13.5px; font-weight: 500; line-height: 1.3; }
+.evr.mine .evr-l { font-weight: 600; }
+.evr.other .evr-l { color: var(--fog); }
+.evr-s { font-size: 12px; color: var(--fog-2); }
+.evr-score { margin-left: 4px; font-weight: 700; }
+.evr-who { display: flex; align-items: center; gap: 2px; }
+.evr-arrow { color: var(--fog-2); display: inline-grid; }
+.evr-vs { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; margin-top: 5px; }
+.evr-x { color: var(--fog-2); font-size: 11.5px; padding: 0 4px; }
+.evr.sys { padding-top: 2px; padding-bottom: 2px; }
+.evr.sys .evr-ic { height: 22px; }
+.evr.sys .evr-l { color: var(--fog); font-size: 12.5px; font-weight: 400; }
+.mko-i .oi, .sb-obj .oi { display: block; }
