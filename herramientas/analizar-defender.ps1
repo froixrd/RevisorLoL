@@ -12,6 +12,7 @@ param(
 )
 $ErrorActionPreference = 'Continue'
 $lineas = [System.Collections.Generic.List[string]]::new()
+function Paso($t) { Write-Output ("[{0:HH:mm:ss}] {1}" -f (Get-Date), $t) }
 $lineas.Add('')
 $lineas.Add('== Microsoft Defender (configurado como en un PC de casa) ==')
 
@@ -47,10 +48,14 @@ try {
     Escribir; exit 0
 }
 
+Paso 'Actualizando firmas'
 $antes = (Get-MpComputerStatus).AntivirusSignatureVersion
-& $mpcmd -SignatureUpdate | Out-Null
+$j = Start-Process $mpcmd -ArgumentList '-SignatureUpdate' -PassThru -NoNewWindow
+if (-not $j.WaitForExit(240000)) { Stop-Process -Id $j.Id -Force -ErrorAction SilentlyContinue; Paso 'La actualización de firmas tardó demasiado' }
+$LASTEXITCODE = if ($j.HasExited) { $j.ExitCode } else { 1 }
 if ($LASTEXITCODE -ne 0) { Update-MpSignature -ErrorAction SilentlyContinue }
 Set-MpPreference -DisableRealtimeMonitoring $false -DisableIOAVProtection $false -DisableBehaviorMonitoring $false -ErrorAction SilentlyContinue
+Paso 'Firmas listas, activando protección'
 Start-Sleep -Seconds 15
 $st = Get-MpComputerStatus
 $pref = Get-MpPreference
@@ -108,6 +113,7 @@ function Detecciones([datetime] $desde, [string] $dir) {
     @($ev | ForEach-Object { if ($_.Message -match '(?m)^\s*Name:\s*(.+?)\s*$') { $Matches[1] } } | Select-Object -Unique)
 }
 
+Paso 'Control EICAR'
 $base = Join-Path $env:RUNNER_TEMP 'analisis'
 Remove-Item $base -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $base | Out-Null
@@ -135,6 +141,7 @@ if ($det.Count -gt 0 -or -not (Test-Path $control)) {
 }
 Remove-Item $control -Force -ErrorAction SilentlyContinue
 
+Paso 'Descargando el zip'
 $dir = Join-Path $base 'descarga'
 New-Item -ItemType Directory -Force $dir | Out-Null
 $copia = Join-Path $dir 'RevisorLoL.zip'
@@ -149,14 +156,19 @@ $lineas.Add("Descarga del .zip: $texto")
 $det = @()
 if (Test-Path $copia) {
     # Descomprimir con el Explorador de Windows conserva la marca de "descargado de internet" en cada archivo.
+    Paso 'Descomprimiendo'
     $ext = Join-Path $dir 'RevisorLoL'
     Expand-Archive $copia -DestinationPath $ext -Force
     Get-ChildItem $ext -Recurse -File | ForEach-Object { Set-Content -Path $_.FullName -Stream Zone.Identifier -Value "[ZoneTransfer]`r`nZoneId=3" -ErrorAction SilentlyContinue }
-    $scan = & $mpcmd -Scan -ScanType 3 -File $ext -DisableRemediation 2>&1 | Out-String
-    $codigo = $LASTEXITCODE
+    Paso 'Analizando archivos'
+    $out = Join-Path $base 'scan.txt'
+    $j = Start-Process $mpcmd -ArgumentList '-Scan', '-ScanType', '3', '-File', "`"$ext`"", '-DisableRemediation' -PassThru -NoNewWindow -RedirectStandardOutput $out
+    if ($j.WaitForExit(300000)) { $codigo = $j.ExitCode } else { Stop-Process -Id $j.Id -Force -ErrorAction SilentlyContinue; $codigo = 'tiempo agotado' }
+    $scan = if (Test-Path $out) { Get-Content $out -Raw } else { '' }
     $det += @([regex]::Matches($scan, '(?m)^\s*Threat\s*:\s*(.+?)\s*$') | ForEach-Object { $_.Groups[1].Value })
     $lineas.Add("Análisis de todos los archivos descomprimidos: " + $(if ($codigo -eq 0) { 'nada' } else { "código $codigo" }))
     # Abrirlo 20 segundos, como al hacer doble clic, con la protección de comportamiento activa.
+    Paso 'Abriendo el programa'
     $exe = Get-ChildItem $ext -Recurse -Filter RevisorLoL.exe | Select-Object -First 1
     if ($exe) {
         $p = Start-Process $exe.FullName -PassThru -ErrorAction SilentlyContinue

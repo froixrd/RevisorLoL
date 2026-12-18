@@ -97,7 +97,7 @@ jobs:
 
       - name: Analizar con Microsoft Defender
         continue-on-error: true
-        timeout-minutes: 10
+        timeout-minutes: 25
         shell: pwsh
         run: |
           Set-Content dist/analisis-antivirus.txt "Análisis antivirus de dist/RevisorLoL.zip ($(Get-Date -Format 'yyyy-MM-dd HH:mm') UTC)" -Encoding utf8
