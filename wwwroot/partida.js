@@ -761,7 +761,7 @@ app.views.partida = (() => {
     for (const f of m.fights) for (const k of f.kills) inFight.add(k);
     for (const f of m.fights) out.push({ g: f.a, type: 'fight', f, cat: 'peleas', mine: true });
     for (const e of m.events) {
-      if (inFight.has(e) || e.kind === 'fase') continue;
+      if (inFight.has(e) || e.kind === 'fase' || e.label === 'Empieza la partida' || e.label === 'Salen los súbditos') continue;
       let cat = 'otros';
       if (e.ck && e.vi === m.me.i) cat = 'muertes';
       else if (e.ck && (e.ki === m.me.i || (e.as || []).includes(m.me.i))) cat = 'asesinatos';
@@ -823,14 +823,29 @@ app.views.partida = (() => {
     $('#ev-filters', root).innerHTML = FILTERS.map(([k, n]) =>
       `<button data-evf="${k}" class="${evFilter === k ? 'on' : ''}">${n}${k === 'todos' ? '' : ` <span class="num">${counts[k] || 0}</span>`}</button>`).join('');
     const groups = [
-      ['Fase de líneas', 0, LANE_END, (() => { const n = Math.max(1, Math.ceil((Math.min(LANE_END, m.dur) - 65) / 30)); return `0:00–14:00 · oleadas 1–${n}`; })()],
-      ['Medio juego', LANE_END, 25 * 60, '14:00–25:00'], ['Final', 25 * 60, Infinity, 'desde 25:00']];
+      ['lineas', 'Fase de líneas', 0, LANE_END, '0:00–14:00'],
+      ['medio', 'Medio juego', LANE_END, 25 * 60, '14:00–25:00'], ['final', 'Final', 25 * 60, Infinity, 'desde 25:00']];
+    const closed = store.get('fasesPlegadas', []);
     let html = '';
-    for (const [name, a, b, sub] of groups) {
+    for (const [key, name, a, b, sub] of groups) {
       if (a >= m.dur) continue;
       const its = items.filter(x => x.g >= a && x.g < b && passes(x));
-      html += `<section class="evg"><div class="evg-h"><b>${name}</b><span class="evg-s">${sub}</span><span class="evg-n num">${its.length}</span></div>
-        ${its.length ? its.map(itemHtml).join('') : '<p class="ev-none">Nada en esta fase.</p>'}</section>`;
+      const all = items.filter(x => x.g >= a && x.g < b);
+      const cnt = (cat) => all.filter(x => x.cat === cat).length;
+      const k = all.filter(x => x.type === 'ev' && x.e.ck && x.e.ki === m.me.i).length;
+      const d = all.filter(x => x.type === 'ev' && x.e.ck && x.e.vi === m.me.i).length;
+      const as = all.filter(x => x.type === 'ev' && x.e.ck && (x.e.as || []).includes(m.me.i)).length;
+      const isClosed = closed.includes(key);
+      html += `<section class="evg ${isClosed ? 'closed' : ''}" data-phase="${key}">
+        <button class="evg-h" data-fold="${key}" aria-expanded="${!isClosed}">
+          <span class="evg-chev">${ico('chevron-down', 15)}</span><b>${name}</b><span class="evg-s">${sub}</span>
+          <span class="evg-sum">
+            <span title="Tu KDA en esta fase" class="num">${k}/${d}/${as}</span>
+            ${cnt('objetivos') ? `<span title="Objetivos">${objIco('dragon', 12)}<span class="num">${cnt('objetivos')}</span></span>` : ''}
+            ${cnt('peleas') ? `<span title="Peleas">${ico('swords', 12)}<span class="num">${cnt('peleas')}</span></span>` : ''}
+          </span>
+        </button>
+        <div class="evg-body">${its.length ? its.map(itemHtml).join('') : '<p class="ev-none">Nada en esta fase con este filtro.</p>'}</div></section>`;
     }
     list.innerHTML = html;
     curItem = -1;
@@ -975,25 +990,19 @@ app.views.partida = (() => {
       } else if (e.obj && e.team) objs.push({ g: e.g, t: e.obj, team: e.team, i });
     });
     const left = (c) => ((c.x0 + c.x1) / 2 / w * 100).toFixed(3) + '%';
+    // Un círculo y un solo icono por grupo: manda lo más importante (muerte > asesinato > asistencia).
     $('#mk-me', root).innerHTML = cluster(mine, 36, w).map(c => {
-      const counts = {};
-      for (const x of c.items) counts[x.t] = (counts[x.t] || 0) + 1;
-      const types = Object.keys(counts).sort((a, b) => 'kad'.indexOf(a) - 'kad'.indexOf(b));
-      const ids = c.items.map(x => x.i).join(',');
-      const label = types.map(t => `${counts[t]} ${ME_NAME[t].toLowerCase()}${counts[t] > 1 ? 's' : ''}`).join(', ');
-      if (types.length === 1) {
-        const t = types[0];
-        return `<button class="mk mk-${t}" data-mk="${ids}" style="left:${left(c)}" aria-label="${esc(label)}">${ico(ME_ICON[t], 15)}${counts[t] > 1 ? `<span class="mk-n num">${counts[t]}</span>` : ''}</button>`;
-      }
-      return `<button class="mk mk-pill" data-mk="${ids}" style="left:${left(c)}" aria-label="${esc(label)}">${types.map(t => `<span class="p-${t}">${ico(ME_ICON[t], 15)}${counts[t] > 1 ? `<b class="num">${counts[t]}</b>` : ''}</span>`).join('')}</button>`;
+      const t = ['d', 'k', 'a'].find(x => c.items.some(it => it.t === x));
+      const n = c.items.filter(it => it.t === t).length;
+      const label = c.items.map(it => ME_NAME[it.t]).join(', ');
+      return `<button class="mk mk-${t}" data-mk="${c.items.map(x => x.i).join(',')}" style="left:${left(c)}" aria-label="${esc(label)}">${ico(ME_ICON[t], 15)}${n > 1 ? `<span class="mk-n num">${n}</span>` : ''}</button>`;
     }).join('');
-    $('#mk-obj', root).innerHTML = cluster(objs, 26, w).map(c => {
-      const groups = new Map();
-      for (const x of c.items) { const k = (x.t === 'inhib' ? 'inhib' : x.t) + '|' + x.team; groups.set(k, (groups.get(k) || 0) + 1); }
-      return `<button class="mko" data-mk="${c.items.map(x => x.i).join(',')}" style="left:${left(c)}" aria-label="Objetivos">${[...groups].map(([k, n]) => {
-        const [ic, team] = k.split('|');
-        return `<span class="mko-i ${team}">${objIco(ic, 15)}${n > 1 ? `<b class="num">${n}</b>` : ''}</span>`;
-      }).join('')}</button>`;
+    // Objetivos: también un círculo con un icono, el del objetivo más importante del grupo.
+    const OBJ_RANK = ['baron', 'atakhan', 'dragon', 'herald', 'grubs', 'inhib', 'tower'];
+    $('#mk-obj', root).innerHTML = cluster(objs, 30, w).map(c => {
+      const top = c.items.slice().sort((x, y) => OBJ_RANK.indexOf(x.t) - OBJ_RANK.indexOf(y.t))[0];
+      const n = c.items.filter(it => it.t === top.t && it.team === top.team).length;
+      return `<button class="mk mko-c ${top.team}" data-mk="${c.items.map(x => x.i).join(',')}" style="left:${left(c)}" aria-label="Objetivos">${objIco(top.t, 14)}${n > 1 ? `<span class="mk-n num">${n}</span>` : ''}</button>`;
     }).join('');
     $('#seek-clips', root).innerHTML = m.notas.filter(n => n.fin != null)
       .map(n => `<span class="seek-clip" style="left:${pct(n.ini)};width:calc(${pct(n.fin)} - ${pct(n.ini)})" title="${esc(n.titulo || n.texto || 'Clip')}"></span>`).join('');
@@ -1333,7 +1342,7 @@ app.views.partida = (() => {
             <div class="pv-panel" id="tab-stats"><div class="pv-scroll" id="stats"></div></div>
             <div class="pv-panel hidden" id="tab-eventos">
               <div class="ev-bar"><div class="ev-filt" id="ev-filters" role="group" aria-label="Qué eventos"></div>
-                <button class="tbtn sm ${follow ? 'on' : ''}" id="btn-follow" title="La lista baja sola siguiendo al vídeo">${ico('crosshair', 15)}Seguir</button></div>
+                <button class="cbtn ${follow ? 'on' : ''}" id="btn-follow" title="Seguir al vídeo: la lista baja sola" aria-label="Seguir al vídeo">${ico('crosshair', 17)}</button></div>
               <div class="pv-scroll" id="ev-list"></div>
             </div>
             <div class="pv-panel hidden" id="tab-notas"><div class="pv-scroll" id="notes"></div></div>
@@ -1434,7 +1443,18 @@ app.views.partida = (() => {
       };
       $('#ev-filters', root).onclick = (e) => { const b = e.target.closest('[data-evf]'); if (!b) return; evFilter = b.dataset.evf; store.set('evFiltro2', evFilter); renderEvents(); update(); };
       $('#btn-follow', root).onclick = (e) => { follow = !follow; store.set('seguir', follow); e.currentTarget.classList.toggle('on', follow); };
-      $('#ev-list', root).onclick = (e) => { const b = e.target.closest('[data-it]'); if (b) { const x = items[+b.dataset.it]; seekG(Math.max(0, x.g - 5), true); } };
+      $('#ev-list', root).onclick = (e) => {
+        const f = e.target.closest('[data-fold]');
+        if (f) {
+          const sec = f.closest('.evg'), shut = !sec.classList.contains('closed');
+          sec.classList.toggle('closed', shut); f.setAttribute('aria-expanded', !shut);
+          const set = new Set(store.get('fasesPlegadas', []));
+          shut ? set.add(f.dataset.fold) : set.delete(f.dataset.fold);
+          store.set('fasesPlegadas', [...set]);
+          return;
+        }
+        const b = e.target.closest('[data-it]'); if (b) { const x = items[+b.dataset.it]; seekG(Math.max(0, x.g - 5), true); }
+      };
       $('#notes', root).onclick = async (e) => {
         const exp = e.target.closest('[data-expnote]');
         if (exp) {
