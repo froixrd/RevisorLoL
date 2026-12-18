@@ -484,6 +484,9 @@ namespace RevisorLoL
                     return true;
                 }
 
+                case "seleccion":
+                    return await ChampSelect.ReadAsync(CancellationToken.None);
+
                 case "historial":
                     return await _games.ListAsync(CancellationToken.None);
 

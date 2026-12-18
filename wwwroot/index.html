@@ -18,6 +18,7 @@
       <a href="#/biblioteca" data-nav="biblioteca" data-ico="library-big"><span>Partidas</span></a>
       <a href="#/partida" data-nav="partida" class="needs-game" data-ico="square-play"><span>Ver partida</span></a>
       <a href="#/estadisticas" data-nav="estadisticas" class="needs-game" data-ico="chart-column"><span>Estadísticas</span></a>
+      <a href="#/picks" data-nav="picks" data-ico="users"><span>Picks</span></a>
     </nav>
     <div class="spacer"></div>
     <nav aria-label="Programa">
@@ -29,5 +30,7 @@
   <script>document.querySelectorAll('[data-ico]').forEach(a => a.insertAdjacentHTML('afterbegin', ico(a.dataset.ico, 20)));</script>
   <script src="app.js"></script>
   <script src="partida.js"></script>
+  <script src="vendor/campeones.js"></script>
+  <script src="picks.js"></script>
 </body>
 </html>

@@ -127,6 +127,8 @@ const DD = (() => {
     champImg: (id) => id ? `${BASE}/cdn/${version}/img/champion/${champId(id)}.png` : '',
     splash: (id) => id ? `${BASE}/cdn/img/champion/splash/${champId(id)}_0.jpg` : '',
     champIdFromKey: (key) => champByKey ? champByKey[String(key)] : null,
+    champ: (id) => { const c = champs && champs[champId(id)]; return c ? { id: c.id, key: +c.key, name: c.name, tags: c.tags || [], info: c.info, range: c.stats ? c.stats.attackrange : 500 } : null; },
+    allChamps: () => champs ? Object.values(champs).map(c => ({ id: c.id, key: +c.key, name: c.name, tags: c.tags || [], info: c.info, range: c.stats ? c.stats.attackrange : 500 })) : [],
     itemImg: (id) => `${BASE}/cdn/${version}/img/item/${id}.png`,
     itemName: (id) => items && items[id] ? items[id].name : 'Objeto ' + id,
     itemGold: (id) => items && items[id] ? items[id].gold.total : 0,
