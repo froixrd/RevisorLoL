@@ -301,10 +301,16 @@ function popMenu(anchor, items) {
   m.innerHTML = items.map((it, i) => it === 'sep' ? '<div class="pm-sep"></div>' :
     `<button role="menuitem" data-i="${i}" class="${it.danger ? 'danger' : ''}" ${it.disabled ? 'disabled' : ''}>${it.icon ? ico(it.icon, 16) : '<span class="pm-noi"></span>'}<span>${esc(it.label)}</span></button>`).join('');
   (document.fullscreenElement || document.body).appendChild(m);   // también en pantalla completa
-  const r = anchor.getBoundingClientRect(), w = m.offsetWidth, h = m.offsetHeight;
-  let left = r.right - w, top = r.bottom + 6;
-  if (left < 8) left = Math.min(r.left, innerWidth - w - 8);
-  if (top + h > innerHeight - 8) top = Math.max(8, r.top - h - 6);
+  const w = m.offsetWidth, h = m.offsetHeight;
+  let left, top;
+  if (anchor && anchor.x != null) {   // clic derecho: el menú sale donde está el ratón
+    left = Math.min(anchor.x, innerWidth - w - 8); top = anchor.y + h > innerHeight - 8 ? Math.max(8, anchor.y - h) : anchor.y;
+  } else {
+    const r = anchor.getBoundingClientRect();
+    left = r.right - w; top = r.bottom + 6;
+    if (left < 8) left = Math.min(r.left, innerWidth - w - 8);
+    if (top + h > innerHeight - 8) top = Math.max(8, r.top - h - 6);
+  }
   m.style.left = left + 'px'; m.style.top = top + 'px';
   m.onclick = (e) => {
     const b = e.target.closest('[data-i]'); if (!b) return;
@@ -453,7 +459,7 @@ app.views.biblioteca = (() => {
     if (g.video) actions.push(`<button class="btn outline icon" data-export="${esc(g.carpeta)}" data-name="${esc(DD.champName(champ) + ' ' + (g.fecha || '').slice(0, 10))}" title="Guardar vídeo (MP4)">${ico('download', 17)}<span class="sr">Guardar vídeo</span></button>`);
     else if (gone) actions.push(`<span class="tag" title="LoL solo guarda los replays del parche actual: este ya no se puede ver">Replay caducado</span>`);
     else if (!busy) actions.push(`<button class="btn primary" data-convert="${g.idPartida}" data-champ="${esc(champ)}" title="Descarga el replay de LoL y lo graba en vídeo siguiendo a tu campeón">${ico('film', 16)}Convertir a vídeo</button>`);
-    return `<div class="hrow">
+    return `<div class="hrow" data-hist="${g.idPartida}">
       ${champIcon(champ, 'round')}
       <div class="h-main">
         <div class="h-title">${esc(DD.champName(champ))}${win || loss ? `<span class="res ${win ? 'win' : 'loss'}">${esc(g.resultado)}</span>` : ''}${g.video ? '<span class="tag ok">Vídeo</span>' : g.carpeta ? '<span class="tag">Datos guardados</span>' : ''}</div>
@@ -564,7 +570,7 @@ app.views.biblioteca = (() => {
 
   function matchMenu(btn, p) {
     popMenu(btn, [
-      { label: 'Ver la partida', icon: 'play', action: () => { location.hash = `#/partida/${encodeURIComponent(p.carpeta)}`; } },
+      { label: 'Abrir', icon: 'play', action: () => { location.hash = `#/partida/${encodeURIComponent(p.carpeta)}`; } },
       { label: 'Cambiar el nombre', icon: 'pen-line', action: () => renameMatch(p, render) },
       { label: p.favorito ? 'Quitar de favoritas' : 'Añadir a favoritas', icon: 'star', action: () => toggleFavorite(p, render) },
       { label: 'Mover a una carpeta', icon: 'folder-open', action: () => moveMatch(p, collections(), render) },
@@ -578,11 +584,32 @@ app.views.biblioteca = (() => {
   }
   function clipMenu(btn, c) {
     popMenu(btn, [
-      { label: 'Ver el clip', icon: 'play', action: () => openClip(c.carpeta, c.id) },
+      { label: 'Abrir', icon: 'play', action: () => openClip(c.carpeta, c.id) },
       { label: 'Guardar como MP4', icon: 'download', action: () => exportClip(c.carpeta, c, `${c.titulo} ${matchTitle(c.partida || {})}`), disabled: !(c.partida || {}).video },
       'sep',
       { label: 'Borrar el clip', icon: 'trash-2', danger: true, action: () => deleteClip(c) }
     ]);
+  }
+  function histMenu(at, g) {
+    const champ = DD.champIdFromKey(g.campeonKey) || String(g.campeonKey || '');
+    const gone = UNAVAILABLE.includes(g.replay), busy = conv.active(g.idPartida);
+    popMenu(at, [
+      g.carpeta ? { label: 'Abrir', icon: 'play', action: () => { location.hash = `#/partida/${encodeURIComponent(g.carpeta)}`; } }
+        : { label: 'Analizar y abrir', icon: 'play', action: async () => {
+          try { const carpeta = await host.call('analizar', { idPartida: Number(g.idPartida), campeonId: champ }); location.hash = `#/partida/${encodeURIComponent(carpeta)}`; }
+          catch (err) { toast(err.message); }
+        } },
+      !g.video && !gone ? { label: 'Convertir a vídeo', icon: 'film', disabled: busy, action: () => conv.convert(g.idPartida, champ) } : null,
+      g.video ? { label: 'Guardar vídeo (MP4)', icon: 'download', action: () => exportFile(g.carpeta, 'partida.mp4', DD.champName(champ) + ' ' + (g.fecha || '').slice(0, 10)) } : null,
+      g.carpeta ? { label: 'Abrir en el explorador', icon: 'folder-open', action: () => host.call('abrirCarpeta', { carpeta: g.carpeta }).catch(e => toast(e.message)) } : null,
+      'sep',
+      g.carpeta ? { label: 'Borrar lo guardado en el programa', icon: 'trash-2', danger: true, action: () => deleteMatch({ carpeta: g.carpeta }).then(() => loadHist()) } : null,
+      !gone ? { label: 'Borrar el replay de LoL (.rofl)', icon: 'trash-2', danger: true, action: async () => {
+        if (!confirm('¿Enviar a la papelera el replay que LoL guarda de esta partida? Lo que tengas guardado en el programa no se borra.')) return;
+        try { await host.call('borrarReplayLol', { idPartida: Number(g.idPartida) }); toast('Replay de LoL enviado a la papelera'); loadHist(); }
+        catch (err) { toast(err.message); }
+      } } : null
+    ].filter(Boolean).filter((x, i, a) => !(x === 'sep' && (i === a.length - 1 || i === 0))));
   }
   async function deleteMatch(p) {
     if (!confirm('¿Enviar esta partida (vídeo, datos y clips) a la papelera de reciclaje?')) return;
@@ -667,6 +694,14 @@ app.views.biblioteca = (() => {
         }
       };
       root.onkeydown = (e) => { if (e.key === 'Enter' && e.target.matches('[data-clip]')) { const c = findClip(e.target); if (c) openClip(c.carpeta, c.id); } };
+      // Clic derecho en una partida, un clip o una fila del historial: abrir, borrar y demás.
+      root.oncontextmenu = (e) => {
+        const at = { x: e.clientX, y: e.clientY };
+        const card = e.target.closest('[data-card]'), clipEl = e.target.closest('[data-clip]'), row = e.target.closest('[data-hist]');
+        if (card) { const p = findMatch(card.dataset.card); if (p) { e.preventDefault(); matchMenu(at, p); } return; }
+        if (clipEl) { const c = findClip(clipEl); if (c) { e.preventDefault(); clipMenu(at, c); } return; }
+        if (row && hist) { const g = (hist.partidas || []).find(x => String(x.idPartida) === row.dataset.hist); if (g) { e.preventDefault(); histMenu(at, g); } }
+      };
       unsub = conv.on((c) => {
         if (!root) return;
         if (c.estado === 'lista' || c.estado === 'error' || c.estado === 'cancelada') { this.refresh && this.refresh(); return; }

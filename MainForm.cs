@@ -463,6 +463,27 @@ namespace RevisorLoL
                     return true;
                 }
 
+                case "borrarReplayLol":
+                {
+                    // Envía a la papelera el .rofl que LoL guarda en su carpeta de replays.
+                    long id = (long)J.Num(m, "idPartida");
+                    string dir = null;
+                    using (var lcu = LcuClient.Connect())
+                    {
+                        if (lcu != null)
+                        {
+                            string json = await lcu.GetAsync("/lol-replays/v1/rofls/path", CancellationToken.None);
+                            dir = json?.Trim().Trim('"').Replace("\\\\", "\\").Replace("/", "\\");
+                        }
+                    }
+                    if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
+                        dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "League of Legends", "Replays");
+                    string file = Directory.Exists(dir) ? Directory.EnumerateFiles(dir, "*-" + id + ".rofl").FirstOrDefault() : null;
+                    if (file == null) throw new FileNotFoundException("LoL no tiene guardado el replay de esta partida.");
+                    await Task.Run(() => FileSystem.DeleteFile(file, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin));
+                    return true;
+                }
+
                 case "historial":
                     return await _games.ListAsync(CancellationToken.None);
 

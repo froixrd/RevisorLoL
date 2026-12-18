@@ -13,6 +13,7 @@ on:
       - 'app.manifest'
       - 'wwwroot/**'
       - '.github/workflows/compilar.yml'
+      - 'herramientas/**'
   workflow_dispatch:
 
 permissions:
@@ -94,18 +95,30 @@ jobs:
           Compress-Archive -Path "$env:RUNNER_TEMP/RevisorLoL" -DestinationPath dist/RevisorLoL.zip -CompressionLevel Optimal
           Get-Item dist/RevisorLoL.zip | Select-Object Name, Length
 
+      - name: Analizar con Microsoft Defender
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          Set-Content dist/analisis-antivirus.txt "Análisis antivirus de dist/RevisorLoL.zip ($(Get-Date -Format 'yyyy-MM-dd HH:mm') UTC)" -Encoding utf8
+          ./herramientas/analizar-defender.ps1 -Informe dist/analisis-antivirus.txt -Zip dist/RevisorLoL.zip
+          $r = (Get-Content dist/analisis-antivirus.txt | Where-Object { $_ -like 'Resultado:*' -or $_ -like 'Control*' -or $_ -like 'Al abrirlo*' }) -join ' | '
+          Write-Output "::notice title=Defender::$r"
+
       - name: Subir como descarga del run
         uses: actions/upload-artifact@v4
         with:
           name: RevisorLoL
-          path: dist/RevisorLoL.zip
+          path: |
+            dist/RevisorLoL.zip
+            dist/analisis-antivirus.txt
 
       - name: Guardar en dist/
         shell: pwsh
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add dist/RevisorLoL.zip
+          git add dist/RevisorLoL.zip dist/analisis-antivirus.txt
           git diff --cached --quiet
           if ($LASTEXITCODE -ne 0) {
             git commit -m "Actualizar dist/RevisorLoL.zip [skip ci]"
