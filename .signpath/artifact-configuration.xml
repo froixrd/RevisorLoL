@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Configuración del artefacto para SignPath: pega este contenido en
+     SignPath › proyecto RevisorLoL › Artifact configurations.
+     El artefacto es la carpeta del programa tal como la sube GitHub Actions. -->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <zip-file>
+    <pe-file path="RevisorLoL.exe">
+      <authenticode-sign />
+    </pe-file>
+  </zip-file>
+</artifact-configuration>

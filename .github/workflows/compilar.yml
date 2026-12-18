@@ -25,6 +25,9 @@ concurrency:
 jobs:
   compilar:
     runs-on: windows-latest
+    env:
+      # Se firma solo cuando el repositorio tiene configurado SignPath (ver CODE_SIGNING_POLICY.md).
+      FIRMAR: ${{ secrets.SIGNPATH_API_TOKEN != '' && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -85,6 +88,36 @@ jobs:
           if (Test-Path $log) { $msg += " | " + ((Get-Content $log -Raw) -replace "`r?`n", " ") }
           Write-Output "::notice title=Ventana::$msg"
           if (-not $alive) { Write-Error "El programa se cerró solo al arrancar"; exit 1 }
+
+      # ---- Firma digital con SignPath (solo si está configurado) ----
+      - name: Subir el programa para firmarlo
+        id: sin-firmar
+        if: env.FIRMAR == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: RevisorLoL-sin-firmar
+          path: ${{ runner.temp }}/RevisorLoL
+
+      - name: Firmar con SignPath
+        if: env.FIRMAR == 'true'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'RevisorLoL' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG || 'release-signing' }}
+          github-artifact-id: ${{ steps.sin-firmar.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: ${{ runner.temp }}/firmado
+
+      - name: Usar el programa firmado
+        if: env.FIRMAR == 'true'
+        shell: pwsh
+        run: |
+          Copy-Item "$env:RUNNER_TEMP/firmado/*" "$env:RUNNER_TEMP/RevisorLoL" -Recurse -Force
+          $f = Get-AuthenticodeSignature "$env:RUNNER_TEMP/RevisorLoL/RevisorLoL.exe"
+          Write-Output "::notice title=Firma::$($f.Status) - $($f.SignerCertificate.Subject)"
+          if ($f.Status -ne 'Valid') { throw "El .exe no quedó firmado: $($f.StatusMessage)" }
 
       - name: Comprimir
         shell: pwsh

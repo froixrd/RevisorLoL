@@ -62,3 +62,19 @@ Los errores se apuntan en `%AppData%\RevisorLoL\errores.log` (también desde *Aj
 Revisor de partidas no está respaldado por Riot Games y no refleja las opiniones de Riot Games
 ni de nadie implicado oficialmente en la producción o gestión de sus propiedades. Riot Games y
 todas las propiedades asociadas son marcas comerciales o registradas de Riot Games, Inc.
+
+## Firma digital
+
+El programa está preparado para firmarse con el programa gratuito de
+[SignPath Foundation](https://signpath.org) para proyectos de código abierto. Cuando esté
+activo, `RevisorLoL.exe` irá firmado y Windows dejará de mostrarlo como de "editor desconocido".
+Detalles y política de privacidad: [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md).
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+## Licencia
+
+[MIT](LICENSE) © 2026 froixrd. Usa librerías de terceros con sus propias licencias
+(ScreenRecorderLib, WebView2, las fuentes Geist y Space Grotesk con licencia OFL y los
+iconos Lucide con licencia ISC).
+
