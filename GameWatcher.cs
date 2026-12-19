@@ -174,6 +174,15 @@ namespace RevisorLoL
             _session = null;
             try { GameSaved?.Invoke(s.FolderName); } catch { }
             _ = Task.Run(() => Storage.Enforce(_settings));
+            // El LP se actualiza en el cliente unos segundos después de la partida.
+            _ = Task.Run(async () =>
+            {
+                var prof = new Profile(_settings);
+                await Task.Delay(TimeSpan.FromSeconds(25)).ConfigureAwait(false);
+                await prof.SnapshotAsync(CancellationToken.None).ConfigureAwait(false);
+                await Task.Delay(TimeSpan.FromSeconds(90)).ConfigureAwait(false);
+                await prof.SnapshotAsync(CancellationToken.None).ConfigureAwait(false);
+            });
 
             // Las estadísticas completas del cliente llegan un poco después; no hace falta esperarlas.
             _ = Task.Run(async () =>

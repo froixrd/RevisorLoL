@@ -484,6 +484,9 @@ namespace RevisorLoL
                     return true;
                 }
 
+                case "perfil":
+                    return await new Profile(_settings).ReadAsync(CancellationToken.None);
+
                 case "seleccion":
                     return await ChampSelect.ReadAsync(CancellationToken.None);
 

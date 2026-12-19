@@ -125,6 +125,7 @@ const DD = (() => {
     get version() { return version; },
     champName: (id) => (champs && champs[champId(id)] ? champs[champId(id)].name : id),
     champImg: (id) => id ? `${BASE}/cdn/${version}/img/champion/${champId(id)}.png` : '',
+    profileIcon: (id) => `${BASE}/cdn/${version}/img/profileicon/${Number(id) || 29}.png`,
     splash: (id) => id ? `${BASE}/cdn/img/champion/splash/${champId(id)}_0.jpg` : '',
     champIdFromKey: (key) => champByKey ? champByKey[String(key)] : null,
     champ: (id) => { const c = champs && champs[champId(id)]; return c ? { id: c.id, key: +c.key, name: c.name, tags: c.tags || [], info: c.info, range: c.stats ? c.stats.attackrange : 500 } : null; },
